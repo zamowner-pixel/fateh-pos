@@ -1,0 +1,14 @@
+{
+  "name": "Fateh Crispy Station POS",
+  "short_name": "Fateh POS",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#97322D",
+  "theme_color": "#97322D",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
