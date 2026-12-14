@@ -7,6 +7,7 @@
 'use strict';
 {
 const CFG = window.FATEH_CONFIG || {};
+if (CFG.url) CFG.url = String(CFG.url).trim().replace(/\/(rest|auth)\/v1\/?$/, '').replace(/\/+$/, ''); // terima URL walaupun tersalah salin
 const DEMO = !CFG.url || !CFG.anonKey;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
