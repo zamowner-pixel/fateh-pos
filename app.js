@@ -604,33 +604,113 @@ function saveWaste() {
    RINGKASAN
    ===================================================================== */
 let period = 'd';
-function inPer(t) {
-  const d = new Date(t); const n = new Date(); n.setHours(0, 0, 0, 0); const d0 = new Date(d); d0.setHours(0, 0, 0, 0);
-  if (period === 'd') return d0.getTime() === n.getTime();
-  if (period === 'w') { const m = new Date(n); m.setDate(n.getDate() - ((n.getDay() + 6) % 7)); return d0 >= m && d0 <= n; }
-  return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth();
+const PER = [['d', 'Hari ini'], ['y', 'Semalam'], ['w', '7 hari'], ['m', 'Bulan ini'], ['lm', 'Bulan lepas']];
+function perRange() {
+  const s = new Date(); s.setHours(0, 0, 0, 0); const e = new Date(s); e.setDate(e.getDate() + 1);
+  if (period === 'y') { s.setDate(s.getDate() - 1); e.setDate(e.getDate() - 1); }
+  else if (period === 'w') s.setDate(s.getDate() - 6);
+  else if (period === 'm') s.setDate(1);
+  else if (period === 'lm') { s.setDate(1); s.setMonth(s.getMonth() - 1); e.setTime(new Date(s.getFullYear(), s.getMonth() + 1, 1).getTime()); }
+  return [s, e];
 }
-const perName = () => ({ d: 'Hari ini', w: 'Minggu ini', m: 'Bulan ini' })[period];
+function inPer(t) { const [s, e] = perRange(); const d = new Date(t); return d >= s && d < e; }
+const perName = () => (PER.find(p => p[0] === period) || PER[0])[1];
 function stats() {
   const all = can('ring_all');
-  const O = S.orders.filter(o => o.status !== 'batal' && inPer(o.created_at) && (all || o.staff_id === S.me.id));
+  const mine = o => all || o.staff_id === S.me.id;
+  const ALL = S.orders.filter(o => inPer(o.created_at) && mine(o));
+  const O = ALL.filter(o => o.status !== 'batal'), X = ALL.filter(o => o.status === 'batal');
   const B = all ? S.buys.filter(b => !b.deleted && inPer(b.date + 'T12:00:00')) : [];
+  const W = all ? S.moves.filter(m => m.reason === 'wastage' && inPer(m.created_at)) : [];
+  const tot = o => num(o.food) + num(o.cod);
   const jual = r2(O.reduce((a, o) => a + num(o.food), 0)), cod = r2(O.reduce((a, o) => a + num(o.cod), 0)), beli = r2(B.reduce((a, b) => a + num(b.price), 0));
-  const waste = all ? r2(S.moves.filter(m => m.reason === 'wastage' && inPer(m.created_at)).reduce((a, m) => a + Math.abs(m.qty) * avgCost(m.item_id), 0)) : 0;
-  return { all, O, B, jual, cod, beli, profit: r2(jual - beli), waste };
+  const waste = r2(W.reduce((a, m) => a + Math.abs(m.qty) * avgCost(m.item_id), 0));
+  // bayaran, jenis order, staff
+  const pay = { Tunai: { n: 0, v: 0 }, QR: { n: 0, v: 0 } };
+  const type = { 'COD': { n: 0, v: 0 }, 'Pickup Sendiri': { n: 0, v: 0 }, 'Walk-in': { n: 0, v: 0 } };
+  const staff = {};
+  O.forEach(o => {
+    const k = o.pay === 'QR' ? 'QR' : 'Tunai'; pay[k].n++; pay[k].v = r2(pay[k].v + tot(o));
+    const t = type[o.type] ? o.type : 'Walk-in'; type[t].n++; type[t].v = r2(type[t].v + num(o.food));
+    const s = staff[o.staff_id] || (staff[o.staff_id] = { name: o.staff_name || '-', n: 0, jual: 0, Tunai: 0, QR: 0, batal: 0 });
+    s.n++; s.jual = r2(s.jual + num(o.food)); s[k] = r2(s[k] + tot(o));
+  });
+  X.forEach(o => { const s = staff[o.staff_id] || (staff[o.staff_id] = { name: o.staff_name || '-', n: 0, jual: 0, Tunai: 0, QR: 0, batal: 0 }); s.batal++; });
+  // item & add-on
+  const items = {}, addons = {};
+  O.forEach(o => (o.lines || []).forEach(l => {
+    const a = items[l.name] || (items[l.name] = { q: 0, v: 0 }); a.q += l.qty; a.v = r2(a.v + l.price * l.qty);
+    (l.addons || []).forEach(x => { const b = addons[x.name] || (addons[x.name] = { q: 0, v: 0 }); b.q += x.qty; b.v = r2(b.v + x.price * x.qty); });
+  }));
+  // ikut jam & ikut hari
+  const hours = {}; O.forEach(o => { const h = new Date(o.created_at).getHours(); hours[h] = r2((hours[h] || 0) + num(o.food)); });
+  const days = {}; O.forEach(o => { const d = dk(o.created_at); days[d] = days[d] || { n: 0, v: 0 }; days[d].n++; days[d].v = r2(days[d].v + num(o.food)); });
+  // belian ikut bahan, wastage ikut sebab
+  const buyBy = {}; B.forEach(b => { const a = buyBy[b.name] || (buyBy[b.name] = { v: 0, q: 0, unit: b.unit || '' }); a.v = r2(a.v + num(b.price)); a.q = r2(a.q + num(b.qty)); });
+  const wasteBy = {}; W.forEach(m => { const why = (m.note || 'Lain-lain').split(' — ')[0]; wasteBy[why] = r2((wasteBy[why] || 0) + Math.abs(m.qty) * avgCost(m.item_id)); });
+  return { all, O, X, B, W, jual, cod, beli, profit: r2(jual - beli), waste, pay, type, staff, items, addons, hours, days, buyBy, wasteBy,
+    batalV: r2(X.reduce((a, o) => a + tot(o), 0)), avg: O.length ? r2(jual / O.length) : 0, margin: jual ? Math.round((jual - beli) / jual * 100) : 0 };
 }
+const bar = (label, val, max, right) => `<div style="display:flex;flex-direction:column;gap:4px;padding:7px 0"><div class="row sb" style="font-size:13px"><span class="ell">${label}</span><b class="acc" style="white-space:nowrap">${right}</b></div><div style="height:8px;border-radius:5px;box-shadow:var(--dn);overflow:hidden"><div style="height:100%;width:${max ? Math.max(3, Math.round(val / max * 100)) : 0}%;background:var(--pbg);border-radius:5px"></div></div></div>`;
+const sect = t => `<div style="font-size:14px;font-weight:700;margin-top:4px">${t}</div>`;
 function renderRing() {
-  const s = stats(); const agg = {}; s.O.forEach(o => (o.lines || []).forEach(l => agg[l.name] = (agg[l.name] || 0) + l.qty));
-  const top = Object.entries(agg).sort((a, b) => b[1] - a[1]).slice(0, 5);
-  $('view').innerHTML = header('Ringkasan', s.all ? 'Semua staff' : 'Jualan saya sahaja') + `
-  <div class="seg">${[['d', 'Hari ini'], ['w', 'Minggu'], ['m', 'Bulan']].map(([v, l]) => `<button class="${period === v ? 'on' : ''}" data-per="${v}">${l}</button>`).join('')}</div>
-  <div class="tiles"><div class="tile"><div class="mut">Jualan</div><b>${rm(s.jual)}</b><div class="mut" style="font-size:11px">${s.O.length} order</div></div>
-    ${s.all ? `<div class="tile"><div class="mut">Belian bahan</div><b>${rm(s.beli)}</b><div class="mut" style="font-size:11px">${s.B.length} rekod</div></div>` : `<div class="tile"><div class="mut">Purata order</div><b>${rm(s.O.length ? s.jual / s.O.length : 0)}</b></div>`}</div>
-  ${s.all ? `<div class="hl row sb"><div><div style="font-size:13px;font-weight:700">${s.profit < 0 ? 'Rugi' : 'Profit'}</div><div style="font-size:30px;font-weight:800;line-height:1.2">${rm(Math.abs(s.profit))}</div></div><button aria-label="Lihat carta" data-act="chart" style="width:52px;height:52px;border-radius:16px;background:var(--ptx);color:var(--pbg);display:flex;align-items:center;justify-content:center">${ic('pie')}</button></div>` : ''}
-  <div class="dn row sb" style="border-radius:18px;padding:11px 16px"><div><div style="font-size:13px;font-weight:700">Caj COD dikutip</div><div class="mut" style="font-size:11px">Direkod berasingan dari jualan</div></div><b class="acc">${rm(s.cod)}</b></div>
-  ${s.all ? `<div class="dn row sb" style="border-radius:18px;padding:11px 16px"><div><div style="font-size:13px;font-weight:700">Wastage (anggaran)</div><div class="mut" style="font-size:11px">Rekod sahaja, tak ditolak dari profit</div></div><b class="acc">${rm(s.waste)}</b></div>` : ''}
-  <div style="font-size:14px;font-weight:700">Item terlaris</div>
-  <div class="list">${top.length ? top.map(([n, q]) => `<div class="li"><span class="ell">${esc(n)}</span><b class="acc">${q} unit</b></div>`).join('') : '<div class="empty">Belum ada jualan.</div>'}</div>`;
+  const s = stats(); const tileS = (l, v, sub) => `<div class="tile"><div class="mut">${l}</div><b>${v}</b>${sub ? `<div class="mut" style="font-size:11px">${sub}</div>` : ''}</div>`;
+  const items = Object.entries(s.items).sort((a, b) => b[1].q - a[1].q), addons = Object.entries(s.addons).sort((a, b) => b[1].q - a[1].q);
+  const maxI = Math.max(0, ...items.map(x => x[1].q)), hrs = Object.entries(s.hours).sort((a, b) => a[0] - b[0]), maxH = Math.max(0, ...hrs.map(x => x[1]));
+  const days = Object.entries(s.days).sort((a, b) => a[0].localeCompare(b[0])), maxD = Math.max(0, ...days.map(x => x[1].v));
+  const staff = Object.values(s.staff).sort((a, b) => b.jual - a.jual);
+  $('view').innerHTML = header('Ringkasan', (s.all ? 'Semua staff' : 'Jualan saya sahaja') + ' · ' + perName()) + `
+  <div class="chips">${PER.map(([v, l]) => `<button class="${period === v ? 'on' : ''}" data-per="${v}" style="flex:none;font-size:12px;padding:9px 11px">${l}</button>`).join('')}</div>
+
+  <div class="tiles">${tileS('Jualan', rm(s.jual), `${s.O.length} order · purata ${rm(s.avg)}`)}
+    ${s.all ? tileS('Belian bahan', rm(s.beli), `${s.B.length} rekod`) : tileS('Order dibatal', s.X.length, rm(s.batalV))}</div>
+  ${s.all ? `<div class="hl row sb"><div><div style="font-size:13px;font-weight:700">${s.profit < 0 ? 'Rugi' : 'Profit'} · margin ${s.margin}%</div><div style="font-size:30px;font-weight:800;line-height:1.2">${rm(Math.abs(s.profit))}</div><div style="font-size:11px;opacity:.85">Jualan − belian bahan</div></div><button aria-label="Lihat carta" data-act="chart" style="width:52px;height:52px;border-radius:16px;background:var(--ptx);color:var(--pbg);display:flex;align-items:center;justify-content:center">${ic('pie')}</button></div>` : ''}
+
+  ${sect('Bayaran diterima')}
+  <div class="tiles">${tileS('Tunai', rm(s.pay.Tunai.v), `${s.pay.Tunai.n} order`)}${tileS('DuitNow QR', rm(s.pay.QR.v), `${s.pay.QR.n} order`)}</div>
+  <div class="mut" style="font-size:11px;margin-top:-6px">Termasuk caj COD. Jumlah Tunai = duit yang patut ada dalam laci.</div>
+
+  ${sect('Jenis order')}
+  <div class="list">${Object.entries(s.type).map(([k, v]) => `<div class="li"><span>${k}</span><span class="mut">${v.n} order</span><b class="acc">${rm(v.v)}</b></div>`).join('')}
+    <div class="li"><span>Caj COD dikutip</span><span class="mut">berasingan</span><b class="acc">${rm(s.cod)}</b></div></div>
+
+  ${s.all ? `${sect('Ikut staff')}<div class="list"><div class="li mut" style="font-size:11px;font-weight:700"><span class="f1">Staff</span><span style="width:70px;text-align:right">Tunai</span><span style="width:70px;text-align:right">QR</span><span style="width:40px;text-align:right">Batal</span></div>${staff.length ? staff.map(x => `<div class="li"><div class="f1"><div class="ell" style="font-weight:600">${esc(x.name)}</div><div class="mut" style="font-size:11px">${x.n} order · ${rm(x.jual)}</div></div><b class="acc" style="width:70px;text-align:right;font-size:13px;white-space:nowrap">${rm(x.Tunai)}</b><b style="width:70px;text-align:right;font-size:13px;white-space:nowrap">${rm(x.QR)}</b><span style="width:40px;text-align:right" class="${x.batal ? 'warn' : 'mut'}">${x.batal}</span></div>`).join('') : '<div class="empty">Tiada jualan.</div>'}</div>` : ''}
+
+  ${sect('Order dibatal')}
+  <div class="list">${s.X.length ? s.X.sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 10).map(o => `<div class="li"><div class="f1"><div class="ell">${esc(o.cust_name || 'Walk-in')} · ${rm(num(o.food) + num(o.cod))}</div><div class="mut" style="font-size:11px">${esc(o.cancel_reason || '-')} · ${esc(o.edited_by || o.staff_name || '')} · ${dshort(o.created_at)} ${hm(o.created_at)}</div></div></div>`).join('') : '<div class="empty">Tiada order dibatal.</div>'}</div>
+
+  ${sect('Menu terlaris')}
+  <div class="list" style="padding:6px 16px">${items.length ? items.map(([n, v]) => bar(esc(n), v.q, maxI, `${v.q} · ${rm(v.v)}`)).join('') : '<div class="empty">Belum ada jualan.</div>'}</div>
+  ${addons.length ? `${sect('Add-on')}<div class="list">${addons.map(([n, v]) => `<div class="li"><span class="ell">${esc(n)}</span><span class="mut">${v.q} unit</span><b class="acc">${rm(v.v)}</b></div>`).join('')}</div>` : ''}
+
+  ${hrs.length ? `${sect('Waktu paling sibuk')}<div class="list" style="padding:6px 16px">${hrs.map(([h, v]) => bar(`${String(h).padStart(2, '0')}:00 – ${String(+h + 1).padStart(2, '0')}:00`, v, maxH, rm(v))).join('')}</div>` : ''}
+  ${days.length > 1 ? `${sect('Jualan harian')}<div class="list" style="padding:6px 16px">${days.map(([d, v]) => bar(new Date(d + 'T12:00:00').toLocaleDateString('ms-MY', { weekday: 'short', day: 'numeric', month: 'short' }), v.v, maxD, `${rm(v.v)} · ${v.n} order`)).join('')}</div>` : ''}
+
+  ${s.all ? `${sect('Belian bahan')}<div class="list">${Object.keys(s.buyBy).length ? Object.entries(s.buyBy).sort((a, b) => b[1].v - a[1].v).map(([n, v]) => `<div class="li"><span class="ell">${esc(n)}</span><span class="mut">${v.q ? fmtQ(v.q) + ' ' + esc(v.unit) : ''}</span><b class="acc">${rm(v.v)}</b></div>`).join('') : '<div class="empty">Tiada belian.</div>'}</div>
+  ${sect('Wastage (anggaran kos)')}<div class="list">${Object.keys(s.wasteBy).length ? Object.entries(s.wasteBy).map(([n, v]) => `<div class="li"><span>${esc(n)}</span><b class="acc">${rm(v)}</b></div>`).join('') + `<div class="li"><b>Jumlah</b><b class="acc">${rm(s.waste)}</b></div>` : '<div class="empty">Tiada wastage.</div>'}</div><div class="mut" style="font-size:11px;margin-top:-6px">Rekod sahaja, tak ditolak dari profit.</div>` : ''}
+
+  ${(can('stok') || isAdmin()) && activeItems().some(i => stockQty(i.id) <= i.low_level) ? `${sect('Stok hampir habis')}<div class="list">${activeItems().filter(i => stockQty(i.id) <= i.low_level).map(i => `<div class="li"><span>${esc(i.name)}</span><b class="warn">${fmtQ(stockQty(i.id))} ${esc(i.unit)}</b></div>`).join('')}</div>` : ''}
+
+  <button class="btn2" data-act="copyRep">${ic('up')}Salin laporan (untuk WhatsApp)</button>`;
+}
+function reportText() {
+  const s = stats(); const L = [];
+  L.push(`*Laporan ${CFG.shopName || 'Fateh Crispy Station'}*`, `${perName()} · ${s.all ? 'Semua staff' : S.me.name}`, '');
+  L.push(`Jualan: ${rm(s.jual)} (${s.O.length} order, purata ${rm(s.avg)})`);
+  if (s.all) { L.push(`Belian bahan: ${rm(s.beli)}`, `${s.profit < 0 ? 'Rugi' : 'Profit'}: ${rm(Math.abs(s.profit))} (margin ${s.margin}%)`); }
+  L.push('', '*Bayaran*', `Tunai: ${rm(s.pay.Tunai.v)} (${s.pay.Tunai.n})`, `QR: ${rm(s.pay.QR.v)} (${s.pay.QR.n})`, `Caj COD: ${rm(s.cod)}`);
+  L.push('', '*Jenis order*'); Object.entries(s.type).forEach(([k, v]) => L.push(`${k}: ${v.n} · ${rm(v.v)}`));
+  if (s.all) { L.push('', '*Ikut staff*'); Object.values(s.staff).forEach(x => L.push(`${x.name}: ${rm(x.jual)} · Tunai ${rm(x.Tunai)} · QR ${rm(x.QR)} · batal ${x.batal}`)); }
+  L.push('', `Order dibatal: ${s.X.length} (${rm(s.batalV)})`);
+  L.push('', '*Menu terlaris*'); Object.entries(s.items).sort((a, b) => b[1].q - a[1].q).slice(0, 8).forEach(([n, v]) => L.push(`${n}: ${v.q}`));
+  if (s.all) L.push('', `Wastage (anggaran): ${rm(s.waste)}`);
+  return L.join('\n');
+}
+async function copyRep() {
+  const t = reportText();
+  try { await navigator.clipboard.writeText(t); toast('Laporan disalin. Tampal di WhatsApp.'); return; } catch (e) {}
+  const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); toast('Laporan disalin. Tampal di WhatsApp.'); } catch (e) { toast('Tak dapat salin'); } ta.remove();
 }
 function openChart() {
   const s = stats(); let pb, pp, note;
@@ -691,15 +771,16 @@ function renderPantau() {
   activeItems().filter(i => stockQty(i.id) <= i.low_level).forEach(i => alerts.push(['var(--red)', `Stok <b>${esc(i.name)}</b> hampir habis: ${fmtQ(stockQty(i.id))} ${esc(i.unit)}`]));
   const st = staffList().map(p => { const mine = O.filter(o => o.staff_id === p.id); const okm = mine.filter(o => o.status !== 'batal'); const lastLog = S.logs.filter(l => l.staff_id === p.id).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
     const w = S.moves.filter(m => m.reason === 'wastage' && m.staff_id === p.id && dk(m.created_at) === td).length;
-    return { p, n: okm.length, v: okm.reduce((a, o) => a + num(o.food), 0), b: mine.filter(o => o.status === 'batal').length, w, last: lastLog }; });
+    const tn = okm.filter(o => o.pay !== 'QR').reduce((a, o) => a + num(o.food) + num(o.cod), 0), qr = okm.filter(o => o.pay === 'QR').reduce((a, o) => a + num(o.food) + num(o.cod), 0);
+    return { p, n: okm.length, v: okm.reduce((a, o) => a + num(o.food), 0), b: mine.filter(o => o.status === 'batal').length, w, last: lastLog, tn, qr }; });
   const on = st.filter(x => x.last && dk(x.last.created_at) === td).length;
   $('view').innerHTML = header('Pantau Staff', '<span class="syncInfo"></span>', `<div class="seg" style="padding:3px"><button class="on" style="padding:8px 10px">Ringkas</button><button data-go="log" style="padding:8px 10px">Aktiviti</button></div>`) + `
-  <div class="tiles"><div class="tile"><div class="mut">Jualan hari ini</div><b>${rm(jual)}</b><div class="mut" style="font-size:11px">${ok.length} order</div></div><div class="tile"><div class="mut">Staff aktif hari ini</div><b>${on} / ${staffList().filter(x => x.active).length}</b></div></div>
+  <div class="tiles"><div class="tile"><div class="mut">Jualan hari ini</div><b>${rm(jual)}</b><div class="mut" style="font-size:11px">${ok.length} order · Tunai ${rm(ok.filter(o => o.pay !== 'QR').reduce((a, o) => a + num(o.food) + num(o.cod), 0))} · QR ${rm(ok.filter(o => o.pay === 'QR').reduce((a, o) => a + num(o.food) + num(o.cod), 0))}</div></div><div class="tile"><div class="mut">Staff aktif hari ini</div><b>${on} / ${staffList().filter(x => x.active).length}</b></div></div>
   <div class="hl" style="display:flex;flex-direction:column;gap:7px;padding:12px 14px"><div style="font-size:13px;font-weight:800">Perlu semak (${alerts.length})</div>${alerts.length ? alerts.slice(0, 8).map(([c, t]) => `<div style="font-size:12px;display:flex;gap:8px;align-items:flex-start"><span class="dot" style="width:9px;height:9px;background:${c};margin-top:4px"></span><span>${t}</span></div>`).join('') : '<div style="font-size:12px">Semua baik hari ini.</div>'}</div>
   <div class="row sb" style="align-items:baseline"><span style="font-size:14px;font-weight:700">Prestasi staff hari ini</span><button class="acc" style="background:none;font-weight:700;font-size:12px" data-go="staff">Urus staff</button></div>
   <div style="display:flex;flex-direction:column;gap:11px">${st.map(x => `<div class="up" style="border-radius:20px;padding:12px 14px;display:flex;align-items:center;gap:12px">
     <div style="width:42px;height:42px;border-radius:50%;background:var(--pbg);color:var(--ptx);font-weight:800;display:flex;align-items:center;justify-content:center;flex-shrink:0">${esc((x.p.name || '?')[0].toUpperCase())}</div>
-    <div class="f1"><div style="font-size:14px;font-weight:700">${esc(x.p.name)} <span class="mut" style="font-weight:500">${esc(x.p.staff_code)}</span></div><div style="font-size:11px" class="${x.last && dk(x.last.created_at) === td ? '' : 'mut'}">${x.last ? (dk(x.last.created_at) === td ? '● Aktif · ' : '○ ') + 'terakhir ' + (dk(x.last.created_at) === td ? hm(x.last.created_at) : dshort(x.last.created_at)) + (x.last.device ? ' · ' + esc(x.last.device) : '') : '○ Tiada aktiviti'}</div><div class="mut" style="font-size:11px">${x.n} order · ${x.b} batal · ${x.w} wastage</div></div>
+    <div class="f1"><div style="font-size:14px;font-weight:700">${esc(x.p.name)} <span class="mut" style="font-weight:500">${esc(x.p.staff_code)}</span></div><div style="font-size:11px" class="${x.last && dk(x.last.created_at) === td ? '' : 'mut'}">${x.last ? (dk(x.last.created_at) === td ? '● Aktif · ' : '○ ') + 'terakhir ' + (dk(x.last.created_at) === td ? hm(x.last.created_at) : dshort(x.last.created_at)) + (x.last.device ? ' · ' + esc(x.last.device) : '') : '○ Tiada aktiviti'}</div><div class="mut" style="font-size:11px">${x.n} order · ${x.b} batal · ${x.w} wastage</div><div style="font-size:11px;font-weight:600">Tunai ${rm(x.tn)} · QR ${rm(x.qr)}</div></div>
     <b class="acc">${rm(x.v)}</b></div>`).join('')}</div>`;
 }
 let lgStaff = 'all', lgDays = 'today', lgType = 'all';
@@ -787,7 +868,7 @@ async function resetPin() {
 const ACT = {
   addon: openAddon, aoClose: () => { closeMd('mdAddon'); renderJual(); updateCartBar(); }, saveOrder, clearCart, cancelOrder,
   qrPick: () => $('qrFile').click(), saveBuy, kira: kiraForm, saveKira, newItem: newItemForm, saveItem, saveWaste, chart: openChart,
-  saveMenu, menuReset: () => { mEdit = null; renderMenu(); }, newStaff: () => openStaffForm(null), saveStaff, resetPin, logout: () => logout(false),
+  copyRep, saveMenu, menuReset: () => { mEdit = null; renderMenu(); }, newStaff: () => openStaffForm(null), saveStaff, resetPin, logout: () => logout(false),
   syncNow: async () => { await flush(); await pull(true); toast('Sync selesai'); renderDevice(); },
   saveDev: () => { const v = $('devIn').value.trim(); if (!v) return toast('Isi nama peranti'); const was = S.dev; S.dev = v; save('dev'); if (was !== v && S.me) logAct('nama peranti', v); toast('Disimpan'); cur = 'jual'; rerender(); }
 };
