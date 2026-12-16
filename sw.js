@@ -1,6 +1,6 @@
 // Fateh POS — simpan fail app dalam peranti supaya boleh dibuka tanpa internet.
 // Bila upload versi baru ke GitHub, tukar nombor versi di bawah (v1 → v2 → v3 ...).
-const CACHE = 'fateh-pos-v2';
+const CACHE = 'fateh-pos-v3';
 const FILES = ['./', './index.html', './app.js', './config.js', './manifest.json', './logo.png', './logored.png',
   './icon-180.png', './icon-192.png', './icon-512.png', './fonts/Poppins-Medium.ttf', './fonts/Poppins-Bold.ttf'];
 
