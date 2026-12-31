@@ -124,7 +124,7 @@ const ic = (k, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24">${IC[k]}</
 const isSuper = () => !!S.me && S.me.role === 'super';
 const isAdmin = () => !!S.me && (S.me.role === 'admin' || S.me.role === 'super');
 const liveShops = () => S.shops.filter(s => !s.deleted);
-const myShops = () => !S.me ? [] : isSuper() ? liveShops() : S.me.role === 'admin' ? liveShops().filter(s => s.owner_id === S.me.id) : liveShops().filter(s => s.id === S.me.shop_id);
+const myShops = () => !S.me ? [] : isSuper() ? liveShops() : S.me.role === 'admin' ? liveShops().filter(s => s.owner_id === S.me.id || s.id === S.me.shop_id) : liveShops().filter(s => s.id === S.me.shop_id);
 const shopName = id => (S.shops.find(s => s.id === id) || {}).name || (id === 'k1' ? (CFG.shopName || 'Fateh Crispy Station') : 'Kedai');
 const ownerOf = id => (S.shops.find(s => s.id === id) || {}).owner_id;
 const roleName = r => r === 'super' ? 'Super Admin' : r === 'admin' ? 'Admin' : 'Staff';
@@ -808,7 +808,7 @@ async function delMenu(id) {
    ADMIN: PANTAU, AKTIVITI, STAFF
    ===================================================================== */
 const staffAll = () => S.staff.length ? S.staff : (S.me ? [S.me] : []);
-const staffList = () => ALLMODE ? staffAll().filter(p => p.role === 'staff' || S.orders.some(o => o.staff_id === p.id)) : staffAll().filter(p => (p.role === 'staff' && p.shop_id === S.shop) || p.id === ownerOf(S.shop) || (p.id === S.me.id && S.me.role !== 'staff'));
+const staffList = () => ALLMODE ? staffAll().filter(p => p.role === 'staff' || S.orders.some(o => o.staff_id === p.id)) : staffAll().filter(p => p.shop_id === S.shop || p.id === ownerOf(S.shop) || (p.id === S.me.id && S.me.role !== 'staff'));
 let pantAll = false;
 function renderPantau() { if (pantAll && canAllShops()) return withAll(renderPantau1); renderPantau1(); }
 function renderPantau1() {
@@ -851,16 +851,18 @@ function renderLog() {
 }
 const pCard = p => `<button class="up" data-sedit="${esc(p.id)}" style="border-radius:20px;padding:12px 14px;display:flex;align-items:center;gap:12px;text-align:left;color:var(--tx);${p.active ? '' : 'opacity:.55'}">
     <div style="width:42px;height:42px;border-radius:50%;background:var(--pbg);color:var(--ptx);font-weight:800;display:flex;align-items:center;justify-content:center;flex-shrink:0">${esc((p.name || '?')[0].toUpperCase())}</div>
-    <div class="f1"><div style="font-weight:700">${esc(p.name)} <span class="mut" style="font-weight:500">${esc(p.staff_code)}</span></div><div class="mut" style="font-size:11px">${p.role === 'super' ? 'Super Admin · semua kedai' : p.role === 'admin' ? 'Admin · ' + (liveShops().filter(s => s.owner_id === p.id).map(s => esc(s.name)).join(', ') || 'belum ada kedai') : (Object.keys(p.perms || {}).filter(k => p.perms[k]).length + ' akses dibuka')}${p.active ? '' : ' · Tidak aktif'}</div></div><svg class="i" viewBox="0 0 24 24" style="width:17px;color:var(--acc)">${IC.menu}</svg></button>`;
+    <div class="f1"><div style="font-weight:700">${esc(p.name)} <span class="mut" style="font-weight:500">${esc(p.staff_code)}</span></div><div class="mut" style="font-size:11px">${p.role === 'super' ? 'Super Admin · semua kedai' : p.role === 'admin' ? 'Admin · ' + (liveShops().filter(s => s.owner_id === p.id || s.id === p.shop_id).map(s => esc(s.name)).join(', ') || 'belum ada kedai') : (Object.keys(p.perms || {}).filter(k => p.perms[k]).length + ' akses dibuka')}${p.active ? '' : ' · Tidak aktif'}</div></div><svg class="i" viewBox="0 0 24 24" style="width:17px;color:var(--acc)">${IC.menu}</svg></button>`;
 function renderStaff() {
   const admins = staffAll().filter(p => p.role !== 'staff');
   const stf = staffAll().filter(p => p.role === 'staff' && p.shop_id === S.shop);
+  const coA = staffAll().filter(p => p.role === 'admin' && p.shop_id === S.shop && p.id !== S.me.id);
   $('view').innerHTML = backHead(isSuper() ? 'Urus Admin &amp; Staff' : 'Urus Staff', 'lagi', 'Tambah akaun dan tetapkan akses') + `
   ${isSuper() ? `<div class="grpT">ADMIN</div><button class="btn2" data-act="newAdmin">+ Admin Baru</button><div style="display:flex;flex-direction:column;gap:11px">${admins.map(pCard).join('')}</div>
   <div class="mut" style="font-size:11px;margin-top:-4px">Admin boleh setup kedai sendiri dan tambah staff kedai dia. Admin cuma nampak kedai dia.</div>` : ''}
   ${S.shop ? `<div class="grpT">STAFF · ${esc(shopName(S.shop))}</div>
   <button class="btn pb" data-act="newStaff">+ Tambah Staff</button>
   <div style="display:flex;flex-direction:column;gap:11px">${stf.map(pCard).join('') || '<div class="empty">Belum ada staff di kedai ini.</div>'}</div>
+  ${!isSuper() && coA.length ? `<div class="mut" style="font-size:12px">Admin bersama kedai ini: ${coA.map(p => esc(p.name)).join(', ')}</div>` : ''}
   ${myShops().length > 1 ? '<div class="mut" style="font-size:11px;text-align:center">Tukar kedai di atas (Lagi → Kedai) untuk lihat staff kedai lain.</div>' : ''}` : '<div class="card" style="text-align:center"><div class="mut">Setup kedai dulu sebelum tambah staff.</div><button class="btn pb" data-act="newShop">+ Setup Kedai Baru</button></div>'}
   ${DEMO ? '<div class="mut" style="text-align:center;font-size:11px">Mod demo: akaun disimpan dalam phone ini sahaja.</div>' : ''}`;
 }
@@ -878,8 +880,8 @@ function nextCode(role) {
 const randPin = () => String(Math.floor(100000 + Math.random() * 900000));
 function openStaffForm(id, role = 'staff') {
   const p = id ? staffAll().find(x => x.id === id) : null;
-  sf = p ? { id: p.id, name: p.name, code: p.staff_code, role: p.role, perms: { ...(p.perms || {}) }, active: p.active, pin: '', shop: p.shop_id || S.shop }
-    : { id: null, name: '', code: nextCode(role), role, perms: { order: true, edit: true, stok: true, wastage: true, ring_own: true }, active: true, pin: randPin(), shop: S.shop };
+  sf = p ? { id: p.id, name: p.name, code: p.staff_code, role: p.role, perms: { ...(p.perms || {}) }, active: p.active, pin: '', shop: p.shop_id || (p.role === 'staff' ? S.shop : '') }
+    : { id: null, name: '', code: nextCode(role), role, perms: { order: true, edit: true, stok: true, wastage: true, ring_own: true }, active: true, pin: randPin(), shop: role === 'admin' ? '' : S.shop };
   go('staffForm');
 }
 function renderStaffForm() {
@@ -887,6 +889,7 @@ function renderStaffForm() {
   const T = adm ? (ed ? 'Edit ' + roleName(sf.role) : 'Admin Baru') : (ed ? 'Edit Staff' : 'Tambah Staff');
   $('view').innerHTML = backHead(T, 'staff', adm ? 'Admin boleh setup kedai sendiri &amp; tambah staff' : 'Pilih apa yang staff ini boleh guna') + `
   <div class="card"><label class="f">Nama ${adm ? 'admin' : 'staff'}<input class="in" id="sfName" value="${esc(sf.name)}" placeholder="${adm ? 'cth: Ustaz Ali (Fateh Jitra)' : 'cth: Aina'}" autocomplete="off"></label>
+    ${sf.role === 'admin' && isSuper() ? `<label class="f">Admin untuk kedai<select class="in" id="sfAShop"><option value="">Tiada, dia setup kedai sendiri</option>${liveShops().map(k => `<option value="${esc(k.id)}" ${k.id === sf.shop ? 'selected' : ''}>Admin bersama: ${esc(k.name)}</option>`).join('')}</select></label>` : ''}
     ${!adm && myShops().length > 1 ? `<label class="f">Kedai<select class="in" id="sfShop">${myShops().map(k => `<option value="${esc(k.id)}" ${k.id === sf.shop ? 'selected' : ''}>${esc(k.name)}</option>`).join('')}</select></label>` : ''}
     <div class="row"><label class="f f1">ID ${adm ? 'admin' : 'staff'}<input class="in" id="sfCode" value="${esc(sf.code)}" ${ed ? 'disabled' : ''} autocapitalize="characters" style="color:var(--acc);font-weight:700;letter-spacing:1px"></label>
     ${ed ? `<div class="f f1">PIN<button class="btn2" data-act="resetPin" style="padding:11px">Reset PIN</button></div>` : `<label class="f f1">PIN (6 digit)<input class="in" id="sfPin" value="${esc(sf.pin)}" inputmode="numeric" maxlength="6" style="letter-spacing:2px"></label>`}</div>
@@ -902,12 +905,12 @@ async function staffApi(body) {
   const j = await r.json().catch(() => ({})); if (!r.ok || j.error) throw new Error(j.error || 'Gagal (' + r.status + ')'); return j;
 }
 async function saveStaff() {
-  sf.name = $('sfName').value.trim(); if (!sf.name) return toast('Isi nama'); if ($('sfShop')) sf.shop = $('sfShop').value;
+  sf.name = $('sfName').value.trim(); if (!sf.name) return toast('Isi nama'); if ($('sfShop')) sf.shop = $('sfShop').value; if ($('sfAShop')) sf.shop = $('sfAShop').value;
   const perms = {}; ALLP.forEach(k => { if (sf.perms[k]) perms[k] = true; });
   try {
     if (sf.id) {
-      await staffApi({ action: 'update', id: sf.id, name: sf.name, perms, active: sf.active, ...(sf.role === 'staff' ? { shop_id: sf.shop } : {}) });
-      const p = staffAll().find(x => x.id === sf.id); Object.assign(p, { name: sf.name, perms, active: sf.active }, sf.role === 'staff' ? { shop_id: sf.shop } : {});
+      await staffApi({ action: 'update', id: sf.id, name: sf.name, perms, active: sf.active, ...(sf.role === 'staff' || (sf.role === 'admin' && isSuper()) ? { shop_id: sf.shop || null } : {}) });
+      const p = staffAll().find(x => x.id === sf.id); Object.assign(p, { name: sf.name, perms, active: sf.active }, sf.role === 'staff' || (sf.role === 'admin' && isSuper()) ? { shop_id: sf.shop || null } : {});
       if (p.id === S.me.id) { S.me.name = sf.name; save('me'); }
       logAct('kemas kini ' + (sf.role === 'staff' ? 'staff' : 'admin'), `${sf.name} (${sf.code})${sf.active ? '' : ' · nyahaktif'}`);
     } else {
@@ -915,11 +918,11 @@ async function saveStaff() {
       if (!/^[A-Z0-9]{3,12}$/.test(sf.code)) return toast('ID staff: 3–12 huruf/nombor'); if (!/^\d{6}$/.test(sf.pin)) return toast('PIN mesti 6 digit');
       if (staffAll().some(x => x.staff_code === sf.code)) return toast('ID sudah wujud');
       const isA = sf.role === 'admin';
-      const j = await staffApi({ action: 'create', staff_code: sf.code, pin: sf.pin, name: sf.name, role: sf.role, perms: isA ? {} : perms, ...(isA ? {} : { shop_id: sf.shop }) });
-      const p = { id: j.id || 'demo-' + uid(), staff_code: sf.code, name: sf.name, role: sf.role, perms: isA ? {} : perms, active: true, shop_id: isA ? null : sf.shop }; if (DEMO) p.pin = sf.pin;
+      const j = await staffApi({ action: 'create', staff_code: sf.code, pin: sf.pin, name: sf.name, role: sf.role, perms: isA ? {} : perms, shop_id: sf.shop || null });
+      const p = { id: j.id || 'demo-' + uid(), staff_code: sf.code, name: sf.name, role: sf.role, perms: isA ? {} : perms, active: true, shop_id: sf.shop || null }; if (DEMO) p.pin = sf.pin;
       if (!S.staff.length && S.me) S.staff.push(S.me);
       S.staff.push(p); logAct(isA ? 'tambah admin' : 'tambah staff', `${sf.name} (${sf.code})${isA ? '' : ' · ' + shopName(sf.shop)}`);
-      await ask(`${isA ? 'Admin' : 'Staff'} dicipta.\nID: ${sf.code}\nPIN: ${sf.pin}\n${isA ? 'Admin ni boleh log masuk dan tekan "+ Setup Kedai Baru".' : 'Kedai: ' + shopName(sf.shop)}\nBeritahu dan simpan PIN dengan selamat.`, 'OK');
+      await ask(`${isA ? 'Admin' : 'Staff'} dicipta.\nID: ${sf.code}\nPIN: ${sf.pin}\n${isA ? (sf.shop ? 'Admin bersama kedai: ' + shopName(sf.shop) : 'Admin ni boleh log masuk dan tekan "+ Setup Kedai Baru".') : 'Kedai: ' + shopName(sf.shop)}\nBeritahu dan simpan PIN dengan selamat.`, 'OK');
     }
     if (DEMO) { S.demoUsers = S.staff; save('demoUsers'); } save('staff'); sf = null; go('staff');
   } catch (e) { toast(e.message); }
