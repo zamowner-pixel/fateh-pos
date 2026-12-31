@@ -25,14 +25,33 @@ const fmtQ = n => (Math.round(n * 100) / 100).toString();
 
 /* ---------- storan tempatan ---------- */
 const LSK = { sess:'f_sess', me:'f_me', dev:'f_dev', menu:'f_menu', items:'f_items', bal:'f_bal', orders:'f_orders', buys:'f_buys',
-  moves:'f_moves', logs:'f_logs', staff:'f_staff', settings:'f_set', outbox:'f_out', last:'f_last', demoUsers:'f_demo' };
+  moves:'f_moves', logs:'f_logs', staff:'f_staff', settings:'f_set', outbox:'f_out', last:'f_last', demoUsers:'f_demo', shops:'f_shops', shop:'f_shop' };
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { toast('Storan phone penuh'); return false; } };
 const S = {};
 for (const [k, v] of Object.entries(LSK)) S[k] = lsGet(v, null);
-const DEF = { menu: [], items: [], bal: {}, orders: [], buys: [], moves: [], logs: [], staff: [], settings: {}, outbox: [], last: {} };
+const DEF = { menu: [], items: [], bal: {}, orders: [], buys: [], moves: [], logs: [], staff: [], settings: {}, outbox: [], last: {}, shops: [] };
 for (const k in DEF) if (S[k] == null) S[k] = DEF[k];
-const save = (...ks) => ks.forEach(k => lsSet(LSK[k], S[k]));
+/* ---------- kedai: semua data disimpan penuh (RAW), skrin nampak kedai semasa sahaja ---------- */
+const SCOPED = ['menu', 'items', 'orders', 'buys', 'moves', 'logs'];
+const SHOPT = ['orders', 'purchases', 'stock_moves', 'menu_items', 'stock_items', 'activity_log'];
+const RAW = {}; SCOPED.forEach(k => RAW[k] = S[k]);
+const shopOf = x => x.shop_id || 'k1'; // data lama sebelum ada kedai = kedai pertama
+if (S.shop === null || S.shop === undefined) S.shop = 'k1';
+S.outbox.forEach(o => { if (SHOPT.includes(o.t) && !o.row.shop_id) o.row.shop_id = 'k1'; });
+function scope() { SCOPED.forEach(k => S[k] = S.shop ? RAW[k].filter(x => shopOf(x) === S.shop) : []); }
+let ALLMODE = false;
+function withAll(fn) { // jalankan kiraan atas semua kedai yang boleh dilihat
+  const bak = {}; ['orders', 'buys', 'moves', 'logs'].forEach(k => { bak[k] = S[k]; S[k] = RAW[k]; }); ALLMODE = true;
+  try { return fn(); } finally { Object.assign(S, bak); ALLMODE = false; }
+}
+const save = (...ks) => ks.forEach(k => {
+  if (SCOPED.includes(k)) {
+    if (S.shop) S[k].forEach(x => { if (!x.shop_id) x.shop_id = S.shop; });
+    const mine = new Set(S[k]); RAW[k] = RAW[k].filter(x => shopOf(x) !== S.shop && !mine.has(x)).concat(S[k]); lsSet(LSK[k], RAW[k]);
+  } else if (k === 'shop') lsSet(LSK.shop, S.shop); else lsSet(LSK[k], S[k]);
+});
+const saveRaw = (...ks) => ks.forEach(k => lsSet(LSK[k], RAW[k]));
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
 /* ---------- data awal (mod demo / sebelum sync pertama) ---------- */
@@ -57,10 +76,14 @@ if (DEMO) {
   if (!S.items.length) { S.items = SEED_ITEMS; save('items'); }
   if (!S.menu.length) { S.menu = SEED_MENU; save('menu'); }
   if (!S.demoUsers) { S.demoUsers = [
-    { id:'demo-admin', staff_code:'ADMIN', name:'Admin', role:'admin', perms:{}, active:true, pin:'123456' },
-    { id:'demo-fcs02', staff_code:'FCS02', name:'Aina', role:'staff', perms:{ order:true, edit:true, stok:true, wastage:true, ring_own:true }, active:true, pin:'111111' }]; save('demoUsers'); }
+    { id:'demo-admin', staff_code:'ADMIN', name:'Admin', role:'super', perms:{}, active:true, pin:'123456' },
+    { id:'demo-fcs02', staff_code:'FCS02', name:'Aina', role:'staff', perms:{ order:true, edit:true, stok:true, wastage:true, ring_own:true }, active:true, pin:'111111', shop_id:'k1' }]; save('demoUsers'); }
+  S.demoUsers.forEach(u => { if (u.staff_code === 'ADMIN' && u.role === 'admin') u.role = 'super'; if (u.role === 'staff' && !u.shop_id) u.shop_id = 'k1'; });
+  if (S.me && S.me.staff_code === 'ADMIN' && S.me.role === 'admin') S.me.role = 'super';
+  if (!S.shops.length) { S.shops = [{ id:'k1', name:'Fateh Crispy Station', owner_id:'demo-admin', sort:1, deleted:false }]; save('shops'); }
   S.staff = S.demoUsers;
 }
+scope();
 
 /* ---------- util UI ---------- */
 function toast(m) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 2600); }
@@ -93,12 +116,25 @@ const IC = {
   plus:'<path d="M12 5v14M5 12h14"/>', back:'<path d="M15 5l-7 7 7 7"/>', x:'<path d="M6 6l12 12M18 6L6 18"/>',
   pie:'<path d="M21 12A9 9 0 1 1 12 3v9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/>', up:'<path d="M12 16V4M7 9l5-5 5 5M4 20h16"/>',
   ok:'<path d="M5 12.5l4.5 4.5L19 7.5"/>', clock:'<circle cx="12" cy="12" r="7"/><path d="M12 8v4l3 2"/>', bang:'<path d="M12 7v6M12 17h.01"/>',
-  login:'<path d="M15 4h4v16h-4M10 8l4 4-4 4M14 12H4"/>', sync:'<path d="M20 11a8 8 0 0 0-14.9-3M4 5v3h3M4 13a8 8 0 0 0 14.9 3M20 19v-3h-3"/>'
+  login:'<path d="M15 4h4v16h-4M10 8l4 4-4 4M14 12H4"/>', shop:'<path d="M3 9l1.5-5h15L21 9"/><path d="M3 9h18v2a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0z"/><path d="M5 13v7h14v-7"/><path d="M10 20v-4h4v4"/>', sync:'<path d="M20 11a8 8 0 0 0-14.9-3M4 5v3h3M4 13a8 8 0 0 0 14.9 3M20 19v-3h-3"/>'
 };
 const ic = (k, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24">${IC[k]}</svg>`;
 
 /* ---------- kebenaran ---------- */
-const isAdmin = () => S.me && S.me.role === 'admin';
+const isSuper = () => !!S.me && S.me.role === 'super';
+const isAdmin = () => !!S.me && (S.me.role === 'admin' || S.me.role === 'super');
+const liveShops = () => S.shops.filter(s => !s.deleted);
+const myShops = () => !S.me ? [] : isSuper() ? liveShops() : S.me.role === 'admin' ? liveShops().filter(s => s.owner_id === S.me.id) : liveShops().filter(s => s.id === S.me.shop_id);
+const shopName = id => (S.shops.find(s => s.id === id) || {}).name || (id === 'k1' ? (CFG.shopName || 'Fateh Crispy Station') : 'Kedai');
+const ownerOf = id => (S.shops.find(s => s.id === id) || {}).owner_id;
+const roleName = r => r === 'super' ? 'Super Admin' : r === 'admin' ? 'Admin' : 'Staff';
+function fixShop() {
+  if (S.me) {
+    if (S.me.role === 'staff') S.shop = S.me.shop_id || 'k1';
+    else { const L = myShops(); if (!L.some(s => s.id === S.shop)) S.shop = L.length ? L[0].id : (S.shops.length || DEMO ? null : S.shop); }
+  }
+  save('shop'); scope();
+}
 const can = k => isAdmin() || !!(S.me && S.me.perms && S.me.perms[k]);
 const canRing = () => can('ring_all') || can('ring_own');
 const hasLagi = () => isAdmin() || ['beli','stok','wastage','ring_own','ring_all','menu'].some(can);
@@ -120,7 +156,7 @@ async function refresh() {
 }
 async function ensureToken() { if (S.sess && S.sess.exp - 90 < Date.now() / 1000) await refresh(); }
 
-function queue(t, row, mode = 'upsert') { if (DEMO) return; S.outbox.push({ q: uid(), t, row, mode }); save('outbox'); setSync(); flushSoon(); }
+function queue(t, row, mode = 'upsert') { if (SHOPT.includes(t) && !row.shop_id && S.shop) row.shop_id = S.shop; if (DEMO) return; S.outbox.push({ q: uid(), t, row, mode }); save('outbox'); setSync(); flushSoon(); }
 let flushing = false, flushT = null;
 function flushSoon() { clearTimeout(flushT); flushT = setTimeout(flush, 400); }
 async function flush() {
@@ -158,25 +194,26 @@ async function pull(full) {
     const me = await get('profiles?id=eq.' + S.sess.uid + '&select=*');
     if (!me[0] || !me[0].active) { toast('Akaun anda tidak aktif. Hubungi admin.'); await logout(true); return; }
     S.me = me[0]; save('me');
-    S.menu = await get('menu_items?select=*&order=sort.asc'); S.items = await get('stock_items?select=*&order=sort.asc');
+    try { S.shops = await get('shops?select=*&order=sort.asc,created_at.asc'); save('shops'); } catch (e) { console.warn('shops', e); }
+    RAW.menu = await get('menu_items?select=*&order=sort.asc'); RAW.items = await get('stock_items?select=*&order=sort.asc');
     const bal = await get('stock_balance?select=*'); S.bal = {}; bal.forEach(b => S.bal[b.item_id] = { qty: num(b.qty), cost: num(b.avg_cost) });
     const st = await get('settings?select=*'); S.settings = {}; st.forEach(x => S.settings[x.key] = x.value);
     const since = (k, d) => (!full && S.last[k]) ? S.last[k] : daysAgo(d);
     const o = await get(`orders?select=*&updated_at=gte.${encodeURIComponent(since('orders', 62))}&order=updated_at.asc&limit=5000`);
-    S.orders = mergeRows(S.orders, o); if (o.length) S.last.orders = o[o.length - 1].updated_at;
-    if (can('beli') || can('ring_all')) { const b = await get(`purchases?select=*&updated_at=gte.${encodeURIComponent(since('buys', 62))}&order=updated_at.asc&limit=5000`); S.buys = mergeRows(S.buys, b); if (b.length) S.last.buys = b[b.length - 1].updated_at; }
+    RAW.orders = mergeRows(RAW.orders, o); if (o.length) S.last.orders = o[o.length - 1].updated_at;
+    if (can('beli') || can('ring_all')) { const b = await get(`purchases?select=*&updated_at=gte.${encodeURIComponent(since('buys', 62))}&order=updated_at.asc&limit=5000`); RAW.buys = mergeRows(RAW.buys, b); if (b.length) S.last.buys = b[b.length - 1].updated_at; }
     const mv = await get(`stock_moves?select=*&created_at=gte.${encodeURIComponent(since('moves', 62))}&order=created_at.asc&limit=10000`);
-    S.moves = mergeRows(S.moves, mv, 'created_at'); if (mv.length) S.last.moves = mv[mv.length - 1].created_at;
+    RAW.moves = mergeRows(RAW.moves, mv, 'created_at'); if (mv.length) S.last.moves = mv[mv.length - 1].created_at;
     if (isAdmin()) {
       const lg = await get(`activity_log?select=*&created_at=gte.${encodeURIComponent(since('logs', 31))}&order=created_at.asc&limit=5000`);
-      S.logs = mergeRows(S.logs, lg, 'created_at'); if (lg.length) S.last.logs = lg[lg.length - 1].created_at;
+      RAW.logs = mergeRows(RAW.logs, lg, 'created_at'); if (lg.length) S.last.logs = lg[lg.length - 1].created_at;
       S.staff = await get('profiles?select=*&order=staff_code.asc');
     }
     // buang data lama (> 62 hari) supaya phone tak penuh
-    const cut = daysAgo(62); S.orders = S.orders.filter(x => x.created_at >= cut); S.buys = S.buys.filter(x => x.created_at >= cut);
-    S.moves = S.moves.filter(x => x.created_at >= cut); S.logs = S.logs.filter(x => x.created_at >= daysAgo(31));
+    const cut = daysAgo(62); RAW.orders = RAW.orders.filter(x => x.created_at >= cut); RAW.buys = RAW.buys.filter(x => x.created_at >= cut);
+    RAW.moves = RAW.moves.filter(x => x.created_at >= cut); RAW.logs = RAW.logs.filter(x => x.created_at >= daysAgo(31));
     S.last.at = nowISO();
-    save('menu', 'items', 'bal', 'settings', 'orders', 'buys', 'moves', 'logs', 'staff', 'last');
+    saveRaw(...SCOPED); save('bal', 'settings', 'staff', 'last'); fixShop();
     rerender();
   } catch (e) { console.warn('pull', e); }
   pulling = false; setSync();
@@ -241,7 +278,7 @@ function rerender() {
   if (!S.me) { renderLogin(); $('nav').className = 'off'; $('cartbar').classList.remove('on'); return; }
   if (!S.dev) { $('nav').className = 'off'; $('cartbar').classList.remove('on'); renderDevice(true); return; }
   const R = { jual: renderJual, bayar: renderBayar, order: renderOrders, lagi: renderLagi, beli: renderBeli, stok: renderStok, waste: renderWaste,
-    ring: renderRing, menu: renderMenu, pantau: renderPantau, log: renderLog, staff: renderStaff, staffForm: renderStaffForm, peranti: renderDevice };
+    ring: renderRing, menu: renderMenu, pantau: renderPantau, log: renderLog, staff: renderStaff, staffForm: renderStaffForm, peranti: renderDevice, kedai: renderKedai, kedaiForm: renderKedaiForm };
   (R[cur] || renderJual)();
   renderNav(); updateCartBar(); setSync();
 }
@@ -250,11 +287,12 @@ function renderNav() {
   if (can('order')) items.push(['order', 'Order', 'order']);
   if (isAdmin()) items.push(['pantau', 'Pantau', 'pantau']);
   if (hasLagi()) items.push(['lagi', 'Lagi', 'lagi']); else items.push(['peranti', 'Akaun', 'dev']);
-  const groupOf = { bayar: 'jual', menu: 'lagi', beli: 'lagi', stok: 'lagi', waste: 'lagi', ring: 'lagi', staff: 'lagi', staffForm: 'lagi', peranti: hasLagi() ? 'lagi' : 'peranti', log: 'pantau' };
+  const groupOf = { bayar: 'jual', menu: 'lagi', beli: 'lagi', stok: 'lagi', waste: 'lagi', ring: 'lagi', staff: 'lagi', staffForm: 'lagi', kedai: 'lagi', kedaiForm: 'lagi', peranti: hasLagi() ? 'lagi' : 'peranti', log: 'pantau' };
   const act = groupOf[cur] || cur;
   $('nav').className = ''; $('nav').innerHTML = items.map(([k, l, i]) => `<button class="nv ${act === k ? 'on' : ''}" data-go="${k}">${ic(i)}${l}</button>`).join('');
 }
-const header = (title, sub, right = '') => `<div class="row sb" style="align-items:flex-end"><div class="f1"><img src="${document.body.dataset.th === 'light' ? 'logored.png' : 'logo.png'}" class="logo-s" alt="Fateh Crispy Station"><h1>${title}</h1>${sub ? `<div class="mut">${sub}</div>` : ''}</div>${right}</div>`;
+const shopPill = () => (liveShops().length > 1 || myShops().length > 1 || (isAdmin() && !isSuper())) && S.me ? (isAdmin() ? `<button class="pill dn" data-go="kedai" style="padding:6px 12px;font-size:12px;font-weight:700;color:var(--acc);margin:4px 0 2px;align-self:flex-start">${ic('shop', 'i')} ${esc(S.shop ? shopName(S.shop) : 'Belum ada kedai')} ▾</button>` : `<div class="mut" style="font-size:12px;font-weight:700">${esc(shopName(S.shop))}</div>`) : '';
+const header = (title, sub, right = '') => `<div class="row sb" style="align-items:flex-end"><div class="f1" style="display:flex;flex-direction:column"><img src="${document.body.dataset.th === 'light' ? 'logored.png' : 'logo.png'}" class="logo-s" alt="Fateh Crispy Station">${shopPill()}<h1>${title}</h1>${sub ? `<div class="mut">${sub}</div>` : ''}</div>${right}</div>`;
 const backHead = (title, to, sub = '') => `<div class="row"><button class="ib up" aria-label="Kembali" data-go="${to}">${ic('back')}</button><div class="f1"><h1>${title}</h1>${sub ? `<div class="mut">${sub}</div>` : ''}</div></div>`;
 
 /* =====================================================================
@@ -291,9 +329,10 @@ async function doLogin() {
       const pr = await api('/rest/v1/profiles?id=eq.' + j.user.id + '&select=*'); const p = (await pr.json())[0];
       if (!p) throw new Error('Profil staff belum dicipta. Hubungi admin.');
       if (!p.active) throw new Error('Akaun tidak aktif');
-      if (S.me && S.me.id !== p.id) { S.orders = []; S.buys = []; S.moves = []; S.logs = []; S.last = {}; save('orders', 'buys', 'moves', 'logs', 'last'); }
+      if (S.me && S.me.id !== p.id) { ['orders', 'buys', 'moves', 'logs'].forEach(k => RAW[k] = []); S.last = {}; saveRaw('orders', 'buys', 'moves', 'logs'); save('last'); }
       S.me = p;
     }
+    fixShop();
     lsSet('f_lastcode', code); save('sess', 'me'); logAct('log masuk', S.dev || 'peranti baru');
     cur = 'jual'; rerender(); toast('Selamat datang, ' + S.me.name); pull(true);
   } catch (e) { toast(e.message || 'Gagal log masuk'); pinBuf = ''; drawPin(); }
@@ -315,7 +354,7 @@ function renderDevice(first) {
   $('view').innerHTML = (first ? `<div style="text-align:center;margin-top:20px"><img src="logo.png" alt="" style="width:160px"><h1 style="margin-top:8px">Nama peranti ini</h1><div class="mut">Contoh: iPhone Kaunter 1. Nama ni direkod dalam setiap order.</div></div>`
     : backHead('Akaun &amp; Peranti', hasLagi() ? 'lagi' : 'jual')) + `
   <div class="card"><label class="f">Nama peranti<input class="in" id="devIn" value="${esc(S.dev || guessDev() + ' 1')}" autocomplete="off"></label><button class="btn pb" data-act="saveDev">Simpan</button></div>
-  ${first ? '' : `<div class="card"><div class="row sb"><div><div style="font-weight:700">${esc(S.me.name)} · ${esc(S.me.staff_code)}</div><div class="mut">${isAdmin() ? 'Admin' : 'Staff'}</div></div><div class="mut syncInfo"></div></div>
+  ${first ? '' : `<div class="card"><div class="row sb"><div><div style="font-weight:700">${esc(S.me.name)} · ${esc(S.me.staff_code)}</div><div class="mut">${roleName(S.me.role)}${S.shop ? ' · ' + esc(shopName(S.shop)) : ''}</div></div><div class="mut syncInfo"></div></div>
     <div class="mut">${DEMO ? 'Mod demo: data cuma dalam phone ini. Isi config.js untuk sambung ke Supabase.' : `Rekod menunggu sync: <b>${S.outbox.length}</b>${S.last.at ? ' · Sync terakhir ' + dshort(S.last.at) + ' ' + hm(S.last.at) : ''}`}</div>
     ${DEMO ? '' : '<button class="btn2" data-act="syncNow">' + ic('sync') + 'Sync sekarang</button>'}</div>
   <button class="btn2 red" data-act="logout">${ic('out')}Log keluar</button>`}`;
@@ -332,9 +371,10 @@ const lineTot = l => l.price * l.qty + (l.addons || []).reduce((a, x) => a + x.p
 const foodTot = c => r2(c.lines.reduce((a, l) => a + lineTot(l), 0));
 const cartQty = () => cart.lines.reduce((a, l) => a + l.qty, 0);
 function renderJual() {
+  if (!S.shop) { $('view').innerHTML = header('Selamat datang', esc(S.me.name) + ' · ' + roleName(S.me.role)) + `<div class="card" style="text-align:center"><div style="font-size:15px;font-weight:700">Anda belum ada kedai</div><div class="mut">Setup kedai pertama anda. Menu Fateh akan disalin, dan anda boleh ubah kemudian.</div><button class="btn pb" data-act="newShop">+ Setup Kedai Baru</button></div>`; return; }
   $('view').innerHTML = `
   <div class="row sb"><img src="logo.png" class="logo" alt="Fateh Crispy Station">
-    <div class="row" style="flex-shrink:1;min-width:0"><button class="pill dn" data-go="peranti" style="max-width:170px;min-width:0"><div class="mut ell" style="font-size:11px">${esc(S.me.staff_code)} · ${esc(S.dev)}</div><div class="ell" style="font-size:14px;font-weight:700">${esc(S.me.name)}</div><div class="mut syncInfo ell" style="font-size:10.5px"></div></button>
+    <div class="row" style="flex-shrink:1;min-width:0"><button class="pill dn" data-go="peranti" style="max-width:170px;min-width:0"><div class="mut ell" style="font-size:11px">${liveShops().length > 1 || myShops().length > 1 ? esc(shopName(S.shop)) + ' · ' : ''}${esc(S.me.staff_code)} · ${esc(S.dev)}</div><div class="ell" style="font-size:14px;font-weight:700">${esc(S.me.name)}</div><div class="mut syncInfo ell" style="font-size:10.5px"></div></button>
     ${can('menu') ? `<button class="ib up" aria-label="Tambah menu" data-go="menu">${ic('plus')}</button>` : ''}</div></div>
   <div class="grid" id="grid">${mainItems().map(m => { const l = cart.lines.find(x => x.id === m.id); return `<button class="it up" data-add="${esc(m.id)}"><span class="n">${esc(m.name)}</span>${m.descr ? `<span class="d">${esc(m.descr)}</span>` : ''}<span class="p">${rm(m.price)}</span>${l ? `<span class="bdg">x${l.qty}</span>` : ''}</button>`; }).join('')}
   <button class="it dn" data-act="addon" style="align-items:center;justify-content:center;text-align:center;color:var(--acc)"><span class="plus">+</span><span style="font-size:15px;font-weight:700">Add-on</span><span class="d">Sos, kentang, nasi tambahan</span></button></div>
@@ -380,7 +420,7 @@ function aoQty(id, d) {
 function renderBayar() {
   const ed = !!cart.editId; const canLines = !ed || can('edit');
   const req = cart.type !== 'Walk-in'; const f = foodTot(cart), c = cart.type === 'COD' ? num(cart.cod) : 0, t = r2(f + c);
-  const qr = S.settings.qr && S.settings.qr.img;
+  const qr = qrGet() && qrGet().img;
   $('view').innerHTML = `
   ${backHead(ed ? 'Edit Order' : 'Bayar', ed ? 'order' : 'jual')}
   <div class="card"><div style="font-size:13px;font-weight:700">Maklumat pelanggan</div>
@@ -437,10 +477,11 @@ async function cancelOrder() {
   save('orders'); queue('orders', o); logAct('batal order', `${o.cust_name || 'Walk-in'} · ${rm(o.food + o.cod)} · sebab: ${why}`);
   cart = newCart(); toast('Order dibatalkan'); go('order');
 }
+const qrGet = () => S.settings['qr:' + S.shop] || (S.shop === 'k1' ? S.settings.qr : null);
 function uploadQR(inp) {
   const f = inp.files[0]; if (!f) return; const rd = new FileReader();
   rd.onload = () => { const img = new Image(); img.onload = () => { const s = Math.min(1, 600 / Math.max(img.width, img.height)); const cv = document.createElement('canvas'); cv.width = img.width * s; cv.height = img.height * s; const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); x.drawImage(img, 0, 0, cv.width, cv.height);
-    S.settings.qr = { img: cv.toDataURL('image/jpeg', .85) }; save('settings'); queue('settings', { key: 'qr', value: S.settings.qr, updated_at: nowISO() }); logAct('tukar QR', 'QR DuitNow dikemas kini'); toast('QR disimpan'); renderBayar(); }; img.src = rd.result; };
+    const v = { img: cv.toDataURL('image/jpeg', .85) }; S.settings['qr:' + S.shop] = v; save('settings'); queue('settings', { key: 'qr:' + S.shop, value: v, shop_id: S.shop, updated_at: nowISO() }); logAct('tukar QR', 'QR DuitNow dikemas kini'); toast('QR disimpan'); renderBayar(); }; img.src = rd.result; };
   rd.readAsDataURL(f); inp.value = '';
 }
 
@@ -481,9 +522,9 @@ function renderLagi() {
   const b = [];
   if (can('beli')) b.push(['beli', 'Beli Bahan', 'beli']); if (can('stok') || can('kira') || can('wastage')) b.push(['stok', 'Stok Bahan', 'stok']);
   if (can('wastage')) b.push(['waste', 'Wastage', 'waste']); if (canRing()) b.push(['ring', 'Ringkasan', 'ring']);
-  if (can('menu')) b.push(['menu', 'Menu &amp; Harga', 'menu']); if (isAdmin()) { b.push(['staff', 'Urus Staff', 'staff']); b.push(['log', 'Aktiviti Staff', 'log']); }
+  if (can('menu')) b.push(['menu', 'Menu &amp; Harga', 'menu']); if (isAdmin()) { b.push(['kedai', isSuper() ? 'Semua Kedai' : 'Kedai Saya', 'shop']); b.push(['staff', isSuper() ? 'Urus Admin &amp; Staff' : 'Urus Staff', 'staff']); b.push(['log', 'Aktiviti Staff', 'log']); }
   b.push(['peranti', 'Akaun &amp; Peranti', 'dev']);
-  $('view').innerHTML = header('Lagi', esc(S.me.name) + ' · ' + (isAdmin() ? 'Admin' : 'Staff')) + `<div class="lagi">${b.map(([k, l, i]) => `<button data-go="${k}">${ic(i)}${l}</button>`).join('')}</div>`;
+  $('view').innerHTML = header('Lagi', esc(S.me.name) + ' · ' + roleName(S.me.role)) + `<div class="lagi">${b.map(([k, l, i]) => `<button data-go="${k}">${ic(i)}${l}</button>`).join('')}</div>`;
 }
 
 /* =====================================================================
@@ -603,7 +644,9 @@ function saveWaste() {
 /* =====================================================================
    RINGKASAN
    ===================================================================== */
-let period = 'd';
+let period = 'd', ringAll = false;
+const canAllShops = () => myShops().length > 1;
+const ringStats = () => ringAll && canAllShops() ? withAll(stats) : stats();
 const PER = [['d', 'Hari ini'], ['y', 'Semalam'], ['w', '7 hari'], ['m', 'Bulan ini'], ['lm', 'Bulan lepas']];
 function perRange() {
   const s = new Date(); s.setHours(0, 0, 0, 0); const e = new Date(s); e.setDate(e.getDate() + 1);
@@ -648,23 +691,27 @@ function stats() {
   // belian ikut bahan, wastage ikut sebab
   const buyBy = {}; B.forEach(b => { const a = buyBy[b.name] || (buyBy[b.name] = { v: 0, q: 0, unit: b.unit || '' }); a.v = r2(a.v + num(b.price)); a.q = r2(a.q + num(b.qty)); });
   const wasteBy = {}; W.forEach(m => { const why = (m.note || 'Lain-lain').split(' — ')[0]; wasteBy[why] = r2((wasteBy[why] || 0) + Math.abs(m.qty) * avgCost(m.item_id)); });
-  return { all, O, X, B, W, jual, cod, beli, profit: r2(jual - beli), waste, pay, type, staff, items, addons, hours, days, buyBy, wasteBy,
+  const shops = {}; if (ALLMODE) { O.forEach(o => { const k = shopOf(o); const a = shops[k] || (shops[k] = { n: 0, jual: 0, beli: 0 }); a.n++; a.jual = r2(a.jual + num(o.food)); }); B.forEach(b => { const k = shopOf(b); const a = shops[k] || (shops[k] = { n: 0, jual: 0, beli: 0 }); a.beli = r2(a.beli + num(b.price)); }); }
+  return { shops, all, O, X, B, W, jual, cod, beli, profit: r2(jual - beli), waste, pay, type, staff, items, addons, hours, days, buyBy, wasteBy,
     batalV: r2(X.reduce((a, o) => a + tot(o), 0)), avg: O.length ? r2(jual / O.length) : 0, margin: jual ? Math.round((jual - beli) / jual * 100) : 0 };
 }
 const bar = (label, val, max, right) => `<div style="display:flex;flex-direction:column;gap:4px;padding:7px 0"><div class="row sb" style="font-size:13px"><span class="ell">${label}</span><b class="acc" style="white-space:nowrap">${right}</b></div><div style="height:8px;border-radius:5px;box-shadow:var(--dn);overflow:hidden"><div style="height:100%;width:${max ? Math.max(3, Math.round(val / max * 100)) : 0}%;background:var(--pbg);border-radius:5px"></div></div></div>`;
 const sect = t => `<div style="font-size:14px;font-weight:700;margin-top:4px">${t}</div>`;
 function renderRing() {
-  const s = stats(); const tileS = (l, v, sub) => `<div class="tile"><div class="mut">${l}</div><b>${v}</b>${sub ? `<div class="mut" style="font-size:11px">${sub}</div>` : ''}</div>`;
+  const s = ringStats(); const sAll = ringAll && canAllShops(); const tileS = (l, v, sub) => `<div class="tile"><div class="mut">${l}</div><b>${v}</b>${sub ? `<div class="mut" style="font-size:11px">${sub}</div>` : ''}</div>`;
   const items = Object.entries(s.items).sort((a, b) => b[1].q - a[1].q), addons = Object.entries(s.addons).sort((a, b) => b[1].q - a[1].q);
   const maxI = Math.max(0, ...items.map(x => x[1].q)), hrs = Object.entries(s.hours).sort((a, b) => a[0] - b[0]), maxH = Math.max(0, ...hrs.map(x => x[1]));
   const days = Object.entries(s.days).sort((a, b) => a[0].localeCompare(b[0])), maxD = Math.max(0, ...days.map(x => x[1].v));
   const staff = Object.values(s.staff).sort((a, b) => b.jual - a.jual);
-  $('view').innerHTML = header('Ringkasan', (s.all ? 'Semua staff' : 'Jualan saya sahaja') + ' · ' + perName()) + `
+  $('view').innerHTML = header('Ringkasan', (sAll ? 'Semua kedai' : esc(shopName(S.shop))) + ' · ' + (s.all ? 'Semua staff' : 'Jualan saya sahaja') + ' · ' + perName()) + `
+  ${canAllShops() ? `<div class="seg"><button class="${sAll ? '' : 'on'}" data-rall="0">Kedai ini</button><button class="${sAll ? 'on' : ''}" data-rall="1">Semua kedai (${myShops().length})</button></div>` : ''}
   <div class="chips">${PER.map(([v, l]) => `<button class="${period === v ? 'on' : ''}" data-per="${v}" style="flex:none;font-size:12px;padding:9px 11px">${l}</button>`).join('')}</div>
 
   <div class="tiles">${tileS('Jualan', rm(s.jual), `${s.O.length} order · purata ${rm(s.avg)}`)}
     ${s.all ? tileS('Belian bahan', rm(s.beli), `${s.B.length} rekod`) : tileS('Order dibatal', s.X.length, rm(s.batalV))}</div>
   ${s.all ? `<div class="hl row sb"><div><div style="font-size:13px;font-weight:700">${s.profit < 0 ? 'Rugi' : 'Profit'} · margin ${s.margin}%</div><div style="font-size:30px;font-weight:800;line-height:1.2">${rm(Math.abs(s.profit))}</div><div style="font-size:11px;opacity:.85">Jualan − belian bahan</div></div><button aria-label="Lihat carta" data-act="chart" style="width:52px;height:52px;border-radius:16px;background:var(--ptx);color:var(--pbg);display:flex;align-items:center;justify-content:center">${ic('pie')}</button></div>` : ''}
+
+  ${sAll && s.all ? `${sect('Ikut kedai')}<div class="list"><div class="li mut" style="font-size:11px;font-weight:700"><span class="f1">Kedai</span><span style="width:76px;text-align:right">Jualan</span><span style="width:76px;text-align:right">Profit</span></div>${myShops().map(k => { const v = s.shops[k.id] || { n: 0, jual: 0, beli: 0 }; return `<div class="li"><div class="f1"><div class="ell" style="font-weight:600">${esc(k.name)}</div><div class="mut" style="font-size:11px">${v.n} order · belian ${rm(v.beli)}</div></div><b class="acc" style="width:76px;text-align:right;font-size:13px;white-space:nowrap">${rm(v.jual)}</b><b style="width:76px;text-align:right;font-size:13px;white-space:nowrap">${rm(v.jual - v.beli)}</b></div>`; }).join('')}</div>` : ''}
 
   ${sect('Bayaran diterima')}
   <div class="tiles">${tileS('Tunai', rm(s.pay.Tunai.v), `${s.pay.Tunai.n} order`)}${tileS('DuitNow QR', rm(s.pay.QR.v), `${s.pay.QR.n} order`)}</div>
@@ -694,8 +741,9 @@ function renderRing() {
   <button class="btn2" data-act="copyRep">${ic('up')}Salin laporan (untuk WhatsApp)</button>`;
 }
 function reportText() {
-  const s = stats(); const L = [];
-  L.push(`*Laporan ${CFG.shopName || 'Fateh Crispy Station'}*`, `${perName()} · ${s.all ? 'Semua staff' : S.me.name}`, '');
+  const s = ringStats(); const L = []; const sAll = ringAll && canAllShops();
+  L.push(`*Laporan ${sAll ? 'Semua Kedai Fateh' : shopName(S.shop)}*`, `${perName()} · ${s.all ? 'Semua staff' : S.me.name}`, '');
+  if (sAll && s.all) { L.push('*Ikut kedai*'); myShops().forEach(k => { const v = s.shops[k.id] || { n: 0, jual: 0, beli: 0 }; L.push(`${k.name}: ${rm(v.jual)} (${v.n} order) · profit ${rm(v.jual - v.beli)}`); }); L.push(''); }
   L.push(`Jualan: ${rm(s.jual)} (${s.O.length} order, purata ${rm(s.avg)})`);
   if (s.all) { L.push(`Belian bahan: ${rm(s.beli)}`, `${s.profit < 0 ? 'Rugi' : 'Profit'}: ${rm(Math.abs(s.profit))} (margin ${s.margin}%)`); }
   L.push('', '*Bayaran*', `Tunai: ${rm(s.pay.Tunai.v)} (${s.pay.Tunai.n})`, `QR: ${rm(s.pay.QR.v)} (${s.pay.QR.n})`, `Caj COD: ${rm(s.cod)}`);
@@ -713,7 +761,7 @@ async function copyRep() {
   try { document.execCommand('copy'); toast('Laporan disalin. Tampal di WhatsApp.'); } catch (e) { toast('Tak dapat salin'); } ta.remove();
 }
 function openChart() {
-  const s = stats(); let pb, pp, note;
+  const s = ringStats(); let pb, pp, note;
   if (s.jual > 0 && s.profit >= 0) { pb = Math.round(s.beli / s.jual * 100); pp = 100 - pb; note = 'Setiap RM jualan dipecahkan kepada'; }
   else { pb = 100; pp = 0; note = s.jual ? 'Belian melebihi jualan (rugi ' + rm(-s.profit) + ')' : 'Belum ada jualan dalam tempoh ini'; }
   $('mdChartBody').innerHTML = `<div class="row sb"><div><h1 style="font-size:20px">Carta Ringkasan</h1><div class="mut">${perName()}</div></div><button class="ib up" aria-label="Tutup" data-close="mdChart">${ic('x')}</button></div>
@@ -759,8 +807,11 @@ async function delMenu(id) {
 /* =====================================================================
    ADMIN: PANTAU, AKTIVITI, STAFF
    ===================================================================== */
-const staffList = () => S.staff.length ? S.staff : (S.me ? [S.me] : []);
-function renderPantau() {
+const staffAll = () => S.staff.length ? S.staff : (S.me ? [S.me] : []);
+const staffList = () => ALLMODE ? staffAll().filter(p => p.role === 'staff' || S.orders.some(o => o.staff_id === p.id)) : staffAll().filter(p => (p.role === 'staff' && p.shop_id === S.shop) || p.id === ownerOf(S.shop) || (p.id === S.me.id && S.me.role !== 'staff'));
+let pantAll = false;
+function renderPantau() { if (pantAll && canAllShops()) return withAll(renderPantau1); renderPantau1(); }
+function renderPantau1() {
   const td = today(); const O = S.orders.filter(o => dk(o.created_at) === td);
   const ok = O.filter(o => o.status !== 'batal'); const jual = ok.reduce((a, o) => a + num(o.food), 0);
   const L = S.logs.filter(l => dk(l.created_at) === td);
@@ -775,12 +826,14 @@ function renderPantau() {
     return { p, n: okm.length, v: okm.reduce((a, o) => a + num(o.food), 0), b: mine.filter(o => o.status === 'batal').length, w, last: lastLog, tn, qr }; });
   const on = st.filter(x => x.last && dk(x.last.created_at) === td).length;
   $('view').innerHTML = header('Pantau Staff', '<span class="syncInfo"></span>', `<div class="seg" style="padding:3px"><button class="on" style="padding:8px 10px">Ringkas</button><button data-go="log" style="padding:8px 10px">Aktiviti</button></div>`) + `
+  ${canAllShops() ? `<div class="seg"><button class="${ALLMODE ? '' : 'on'}" data-pall="0">Kedai ini</button><button class="${ALLMODE ? 'on' : ''}" data-pall="1">Semua kedai (${myShops().length})</button></div>` : ''}
+  ${ALLMODE ? `<div class="list">${myShops().map(k => { const ko = ok.filter(o => shopOf(o) === k.id); return `<div class="li"><div class="f1"><div class="ell" style="font-weight:600">${esc(k.name)}</div><div class="mut" style="font-size:11px">${ko.length} order hari ini · Tunai ${rm(ko.filter(o => o.pay !== 'QR').reduce((a, o) => a + num(o.food) + num(o.cod), 0))} · QR ${rm(ko.filter(o => o.pay === 'QR').reduce((a, o) => a + num(o.food) + num(o.cod), 0))}</div></div><b class="acc">${rm(ko.reduce((a, o) => a + num(o.food), 0))}</b></div>`; }).join('')}</div>` : ''}
   <div class="tiles"><div class="tile"><div class="mut">Jualan hari ini</div><b>${rm(jual)}</b><div class="mut" style="font-size:11px">${ok.length} order · Tunai ${rm(ok.filter(o => o.pay !== 'QR').reduce((a, o) => a + num(o.food) + num(o.cod), 0))} · QR ${rm(ok.filter(o => o.pay === 'QR').reduce((a, o) => a + num(o.food) + num(o.cod), 0))}</div></div><div class="tile"><div class="mut">Staff aktif hari ini</div><b>${on} / ${staffList().filter(x => x.active).length}</b></div></div>
   <div class="hl" style="display:flex;flex-direction:column;gap:7px;padding:12px 14px"><div style="font-size:13px;font-weight:800">Perlu semak (${alerts.length})</div>${alerts.length ? alerts.slice(0, 8).map(([c, t]) => `<div style="font-size:12px;display:flex;gap:8px;align-items:flex-start"><span class="dot" style="width:9px;height:9px;background:${c};margin-top:4px"></span><span>${t}</span></div>`).join('') : '<div style="font-size:12px">Semua baik hari ini.</div>'}</div>
   <div class="row sb" style="align-items:baseline"><span style="font-size:14px;font-weight:700">Prestasi staff hari ini</span><button class="acc" style="background:none;font-weight:700;font-size:12px" data-go="staff">Urus staff</button></div>
   <div style="display:flex;flex-direction:column;gap:11px">${st.map(x => `<div class="up" style="border-radius:20px;padding:12px 14px;display:flex;align-items:center;gap:12px">
     <div style="width:42px;height:42px;border-radius:50%;background:var(--pbg);color:var(--ptx);font-weight:800;display:flex;align-items:center;justify-content:center;flex-shrink:0">${esc((x.p.name || '?')[0].toUpperCase())}</div>
-    <div class="f1"><div style="font-size:14px;font-weight:700">${esc(x.p.name)} <span class="mut" style="font-weight:500">${esc(x.p.staff_code)}</span></div><div style="font-size:11px" class="${x.last && dk(x.last.created_at) === td ? '' : 'mut'}">${x.last ? (dk(x.last.created_at) === td ? '● Aktif · ' : '○ ') + 'terakhir ' + (dk(x.last.created_at) === td ? hm(x.last.created_at) : dshort(x.last.created_at)) + (x.last.device ? ' · ' + esc(x.last.device) : '') : '○ Tiada aktiviti'}</div><div class="mut" style="font-size:11px">${x.n} order · ${x.b} batal · ${x.w} wastage</div><div style="font-size:11px;font-weight:600">Tunai ${rm(x.tn)} · QR ${rm(x.qr)}</div></div>
+    <div class="f1"><div style="font-size:14px;font-weight:700">${esc(x.p.name)} <span class="mut" style="font-weight:500">${esc(x.p.staff_code)}</span></div>${ALLMODE && x.p.shop_id ? `<div class="mut" style="font-size:11px">${esc(shopName(x.p.shop_id))}</div>` : ''}<div style="font-size:11px" class="${x.last && dk(x.last.created_at) === td ? '' : 'mut'}">${x.last ? (dk(x.last.created_at) === td ? '● Aktif · ' : '○ ') + 'terakhir ' + (dk(x.last.created_at) === td ? hm(x.last.created_at) : dshort(x.last.created_at)) + (x.last.device ? ' · ' + esc(x.last.device) : '') : '○ Tiada aktiviti'}</div><div class="mut" style="font-size:11px">${x.n} order · ${x.b} batal · ${x.w} wastage</div><div style="font-size:11px;font-weight:600">Tunai ${rm(x.tn)} · QR ${rm(x.qr)}</div></div>
     <b class="acc">${rm(x.v)}</b></div>`).join('')}</div>`;
 }
 let lgStaff = 'all', lgDays = 'today', lgType = 'all';
@@ -796,13 +849,20 @@ function renderLog() {
   <div class="list">${L.length ? L.map(l => { const [c, i] = evStyle(l.action); return `<div class="ev"><span class="evi" style="background:${c}"><svg viewBox="0 0 24 24">${IC[i]}</svg></span><div class="f1"><div style="font-size:13px"><b>${esc(l.staff_name)}</b> ${esc(l.action)}</div><div class="mut" style="font-size:11px">${esc(l.detail || '')}${l.device ? ' · ' + esc(l.device) : ''}</div></div><span class="mut" style="font-size:11px;flex-shrink:0">${lgDays === 'today' ? '' : dshort(l.created_at) + ' '}${hm(l.created_at)}</span></div>`; }).join('') : '<div class="empty">Tiada aktiviti.</div>'}</div>
   ${DEMO ? '' : '<div class="mut" style="text-align:center;font-size:11px">Aktiviti dari peranti lain muncul selepas peranti itu sync.</div>'}`;
 }
-function renderStaff() {
-  $('view').innerHTML = backHead('Urus Staff', 'lagi', 'Tambah staff dan tetapkan akses') + `
-  <button class="btn pb" data-act="newStaff">+ Tambah Staff</button>
-  <div style="display:flex;flex-direction:column;gap:11px">${staffList().map(p => `<button class="up" data-sedit="${esc(p.id)}" style="border-radius:20px;padding:12px 14px;display:flex;align-items:center;gap:12px;text-align:left;color:var(--tx);${p.active ? '' : 'opacity:.55'}">
+const pCard = p => `<button class="up" data-sedit="${esc(p.id)}" style="border-radius:20px;padding:12px 14px;display:flex;align-items:center;gap:12px;text-align:left;color:var(--tx);${p.active ? '' : 'opacity:.55'}">
     <div style="width:42px;height:42px;border-radius:50%;background:var(--pbg);color:var(--ptx);font-weight:800;display:flex;align-items:center;justify-content:center;flex-shrink:0">${esc((p.name || '?')[0].toUpperCase())}</div>
-    <div class="f1"><div style="font-weight:700">${esc(p.name)} <span class="mut" style="font-weight:500">${esc(p.staff_code)}</span></div><div class="mut" style="font-size:11px">${p.role === 'admin' ? 'Admin · akses penuh' : (Object.keys(p.perms || {}).filter(k => p.perms[k]).length + ' akses dibuka')}${p.active ? '' : ' · Tidak aktif'}</div></div><svg class="i" viewBox="0 0 24 24" style="width:17px;color:var(--acc)">${IC.menu}</svg></button>`).join('')}</div>
-  ${DEMO ? '<div class="mut" style="text-align:center;font-size:11px">Mod demo: staff disimpan dalam phone ini sahaja.</div>' : ''}`;
+    <div class="f1"><div style="font-weight:700">${esc(p.name)} <span class="mut" style="font-weight:500">${esc(p.staff_code)}</span></div><div class="mut" style="font-size:11px">${p.role === 'super' ? 'Super Admin · semua kedai' : p.role === 'admin' ? 'Admin · ' + (liveShops().filter(s => s.owner_id === p.id).map(s => esc(s.name)).join(', ') || 'belum ada kedai') : (Object.keys(p.perms || {}).filter(k => p.perms[k]).length + ' akses dibuka')}${p.active ? '' : ' · Tidak aktif'}</div></div><svg class="i" viewBox="0 0 24 24" style="width:17px;color:var(--acc)">${IC.menu}</svg></button>`;
+function renderStaff() {
+  const admins = staffAll().filter(p => p.role !== 'staff');
+  const stf = staffAll().filter(p => p.role === 'staff' && p.shop_id === S.shop);
+  $('view').innerHTML = backHead(isSuper() ? 'Urus Admin &amp; Staff' : 'Urus Staff', 'lagi', 'Tambah akaun dan tetapkan akses') + `
+  ${isSuper() ? `<div class="grpT">ADMIN</div><button class="btn2" data-act="newAdmin">+ Admin Baru</button><div style="display:flex;flex-direction:column;gap:11px">${admins.map(pCard).join('')}</div>
+  <div class="mut" style="font-size:11px;margin-top:-4px">Admin boleh setup kedai sendiri dan tambah staff kedai dia. Admin cuma nampak kedai dia.</div>` : ''}
+  ${S.shop ? `<div class="grpT">STAFF · ${esc(shopName(S.shop))}</div>
+  <button class="btn pb" data-act="newStaff">+ Tambah Staff</button>
+  <div style="display:flex;flex-direction:column;gap:11px">${stf.map(pCard).join('') || '<div class="empty">Belum ada staff di kedai ini.</div>'}</div>
+  ${myShops().length > 1 ? '<div class="mut" style="font-size:11px;text-align:center">Tukar kedai di atas (Lagi → Kedai) untuk lihat staff kedai lain.</div>' : ''}` : '<div class="card" style="text-align:center"><div class="mut">Setup kedai dulu sebelum tambah staff.</div><button class="btn pb" data-act="newShop">+ Setup Kedai Baru</button></div>'}
+  ${DEMO ? '<div class="mut" style="text-align:center;font-size:11px">Mod demo: akaun disimpan dalam phone ini sahaja.</div>' : ''}`;
 }
 const PERMS = [
   ['JUALAN', [['jual', 'Jual &amp; Bayar', 'Sentiasa dibuka untuk semua staff', true], ['order', 'Senarai Order', 'Tengok order semua kaunter &amp; tukar status'], ['edit', 'Edit order', 'Ubah item, harga, pelanggan'], ['batal', 'Batal order', 'Wajib tulis sebab']]],
@@ -810,24 +870,29 @@ const PERMS = [
   ['LAPORAN', [['ring_own', 'Ringkasan jualan sendiri', 'Jualan &amp; order staff ini sahaja'], ['ring_all', 'Ringkasan semua &amp; Profit', 'Jualan semua staff, belian, profit']]],
   ['TETAPAN', [['menu', 'Ubah menu &amp; harga', 'Tambah, edit, padam menu'], ['qr', 'Tukar QR DuitNow', 'Muat naik QR bayaran']]]];
 let sf = null;
-function nextCode() { const n = staffList().map(p => parseInt(String(p.staff_code).replace(/\D/g, ''), 10) || 0); return 'FCS' + String(Math.max(1, ...n) + 1).padStart(2, '0'); }
+function nextCode(role) {
+  let pre = 'FCS'; if (role === 'admin') pre = 'ADM'; else if (S.me.role === 'admin') pre = 'F' + (String(S.me.staff_code).replace(/\D/g, '') || '9');
+  const n = staffAll().filter(p => String(p.staff_code).startsWith(pre)).map(p => parseInt(String(p.staff_code).slice(pre.length), 10) || 0);
+  return pre + String(Math.max(1, ...n) + 1).padStart(2, '0');
+}
 const randPin = () => String(Math.floor(100000 + Math.random() * 900000));
-function openStaffForm(id) {
-  const p = id ? staffList().find(x => x.id === id) : null;
-  sf = p ? { id: p.id, name: p.name, code: p.staff_code, role: p.role, perms: { ...(p.perms || {}) }, active: p.active, pin: '' }
-    : { id: null, name: '', code: nextCode(), role: 'staff', perms: { order: true, edit: true, stok: true, wastage: true, ring_own: true }, active: true, pin: randPin() };
+function openStaffForm(id, role = 'staff') {
+  const p = id ? staffAll().find(x => x.id === id) : null;
+  sf = p ? { id: p.id, name: p.name, code: p.staff_code, role: p.role, perms: { ...(p.perms || {}) }, active: p.active, pin: '', shop: p.shop_id || S.shop }
+    : { id: null, name: '', code: nextCode(role), role, perms: { order: true, edit: true, stok: true, wastage: true, ring_own: true }, active: true, pin: randPin(), shop: S.shop };
   go('staffForm');
 }
 function renderStaffForm() {
-  if (!sf) return go('staff'); const ed = !!sf.id; const adm = sf.role === 'admin';
-  $('view').innerHTML = backHead(ed ? 'Edit Staff' : 'Tambah Staff', 'staff', 'Pilih apa yang staff ini boleh guna') + `
-  <div class="card"><label class="f">Nama staff<input class="in" id="sfName" value="${esc(sf.name)}" placeholder="cth: Aina" autocomplete="off"></label>
-    <div class="row"><label class="f f1">ID staff<input class="in" id="sfCode" value="${esc(sf.code)}" ${ed ? 'disabled' : ''} autocapitalize="characters" style="color:var(--acc);font-weight:700;letter-spacing:1px"></label>
+  if (!sf) return go('staff'); const ed = !!sf.id; const adm = sf.role !== 'staff'; const self = sf.id === S.me.id;
+  const T = adm ? (ed ? 'Edit ' + roleName(sf.role) : 'Admin Baru') : (ed ? 'Edit Staff' : 'Tambah Staff');
+  $('view').innerHTML = backHead(T, 'staff', adm ? 'Admin boleh setup kedai sendiri &amp; tambah staff' : 'Pilih apa yang staff ini boleh guna') + `
+  <div class="card"><label class="f">Nama ${adm ? 'admin' : 'staff'}<input class="in" id="sfName" value="${esc(sf.name)}" placeholder="${adm ? 'cth: Ustaz Ali (Fateh Jitra)' : 'cth: Aina'}" autocomplete="off"></label>
+    ${!adm && myShops().length > 1 ? `<label class="f">Kedai<select class="in" id="sfShop">${myShops().map(k => `<option value="${esc(k.id)}" ${k.id === sf.shop ? 'selected' : ''}>${esc(k.name)}</option>`).join('')}</select></label>` : ''}
+    <div class="row"><label class="f f1">ID ${adm ? 'admin' : 'staff'}<input class="in" id="sfCode" value="${esc(sf.code)}" ${ed ? 'disabled' : ''} autocapitalize="characters" style="color:var(--acc);font-weight:700;letter-spacing:1px"></label>
     ${ed ? `<div class="f f1">PIN<button class="btn2" data-act="resetPin" style="padding:11px">Reset PIN</button></div>` : `<label class="f f1">PIN (6 digit)<input class="in" id="sfPin" value="${esc(sf.pin)}" inputmode="numeric" maxlength="6" style="letter-spacing:2px"></label>`}</div>
-    <div class="f">Peranan<div class="seg"><button class="${adm ? '' : 'on'}" data-role="staff">Staff</button><button class="${adm ? 'on' : ''}" data-role="admin">Admin (akses penuh)</button></div></div>
-    ${ed ? `<div class="row sb"><span style="font-weight:600">Akaun aktif</span><button class="sw ${sf.active ? 'on' : ''}" data-sfa="1" aria-label="Akaun aktif"><i></i></button></div>` : ''}</div>
-  ${adm ? '<div class="empty">Admin boleh guna semua fungsi.</div>' : PERMS.map(([g, rows]) => `<div class="grpT">${g}</div><div class="list">${rows.map(([k, n, d, lock]) => `<div class="li"><div><div style="font-weight:600">${n}</div><div class="mut" style="font-size:11px">${d}</div></div><button class="sw ${lock || sf.perms[k] ? 'on' : ''} ${lock ? 'lock' : ''}" ${lock ? 'disabled' : `data-perm="${k}"`} aria-label="${n}" role="switch" aria-checked="${!!(lock || sf.perms[k])}"><i></i></button></div>`).join('')}</div>`).join('')}
-  <button class="btn pb" data-act="saveStaff">Simpan Staff</button>`;
+    ${ed && !self ? `<div class="row sb"><span style="font-weight:600">Akaun aktif</span><button class="sw ${sf.active ? 'on' : ''}" data-sfa="1" aria-label="Akaun aktif"><i></i></button></div>` : ''}</div>
+  ${adm ? `<div class="empty">${sf.role === 'super' ? 'Super Admin: nampak dan urus semua kedai.' : 'Admin: akses penuh untuk kedai milik dia sahaja. Boleh <b>+ Setup Kedai Baru</b>, tambah staff, tukar menu &amp; QR. Tak nampak kedai lain.'}</div>` : PERMS.map(([g, rows]) => `<div class="grpT">${g}</div><div class="list">${rows.map(([k, n, d, lock]) => `<div class="li"><div><div style="font-weight:600">${n}</div><div class="mut" style="font-size:11px">${d}</div></div><button class="sw ${lock || sf.perms[k] ? 'on' : ''} ${lock ? 'lock' : ''}" ${lock ? 'disabled' : `data-perm="${k}"`} aria-label="${n}" role="switch" aria-checked="${!!(lock || sf.perms[k])}"><i></i></button></div>`).join('')}</div>`).join('')}
+  <button class="btn pb" data-act="saveStaff">Simpan ${adm ? roleName(sf.role) : 'Staff'}</button>`;
 }
 async function staffApi(body) {
   if (DEMO) return { ok: true };
@@ -837,21 +902,24 @@ async function staffApi(body) {
   const j = await r.json().catch(() => ({})); if (!r.ok || j.error) throw new Error(j.error || 'Gagal (' + r.status + ')'); return j;
 }
 async function saveStaff() {
-  sf.name = $('sfName').value.trim(); if (!sf.name) return toast('Isi nama staff');
+  sf.name = $('sfName').value.trim(); if (!sf.name) return toast('Isi nama'); if ($('sfShop')) sf.shop = $('sfShop').value;
   const perms = {}; ALLP.forEach(k => { if (sf.perms[k]) perms[k] = true; });
   try {
     if (sf.id) {
-      await staffApi({ action: 'update', id: sf.id, name: sf.name, role: sf.role, perms, active: sf.active });
-      const p = staffList().find(x => x.id === sf.id); Object.assign(p, { name: sf.name, role: sf.role, perms, active: sf.active });
-      logAct('kemas kini staff', `${sf.name} (${sf.code}) · ${sf.role}${sf.active ? '' : ' · nyahaktif'}`);
+      await staffApi({ action: 'update', id: sf.id, name: sf.name, perms, active: sf.active, ...(sf.role === 'staff' ? { shop_id: sf.shop } : {}) });
+      const p = staffAll().find(x => x.id === sf.id); Object.assign(p, { name: sf.name, perms, active: sf.active }, sf.role === 'staff' ? { shop_id: sf.shop } : {});
+      if (p.id === S.me.id) { S.me.name = sf.name; save('me'); }
+      logAct('kemas kini ' + (sf.role === 'staff' ? 'staff' : 'admin'), `${sf.name} (${sf.code})${sf.active ? '' : ' · nyahaktif'}`);
     } else {
       sf.code = $('sfCode').value.trim().toUpperCase(); sf.pin = $('sfPin').value.trim();
       if (!/^[A-Z0-9]{3,12}$/.test(sf.code)) return toast('ID staff: 3–12 huruf/nombor'); if (!/^\d{6}$/.test(sf.pin)) return toast('PIN mesti 6 digit');
-      if (staffList().some(x => x.staff_code === sf.code)) return toast('ID staff sudah wujud');
-      const j = await staffApi({ action: 'create', staff_code: sf.code, pin: sf.pin, name: sf.name, role: sf.role, perms });
-      const p = { id: j.id || 'demo-' + uid(), staff_code: sf.code, name: sf.name, role: sf.role, perms, active: true }; if (DEMO) p.pin = sf.pin;
-      S.staff.push(p); logAct('tambah staff', `${sf.name} (${sf.code})`);
-      await ask(`Staff dicipta.\nID: ${sf.code}\nPIN: ${sf.pin}\nBeritahu staff ini dan simpan PIN dengan selamat.`, 'OK');
+      if (staffAll().some(x => x.staff_code === sf.code)) return toast('ID sudah wujud');
+      const isA = sf.role === 'admin';
+      const j = await staffApi({ action: 'create', staff_code: sf.code, pin: sf.pin, name: sf.name, role: sf.role, perms: isA ? {} : perms, ...(isA ? {} : { shop_id: sf.shop }) });
+      const p = { id: j.id || 'demo-' + uid(), staff_code: sf.code, name: sf.name, role: sf.role, perms: isA ? {} : perms, active: true, shop_id: isA ? null : sf.shop }; if (DEMO) p.pin = sf.pin;
+      if (!S.staff.length && S.me) S.staff.push(S.me);
+      S.staff.push(p); logAct(isA ? 'tambah admin' : 'tambah staff', `${sf.name} (${sf.code})${isA ? '' : ' · ' + shopName(sf.shop)}`);
+      await ask(`${isA ? 'Admin' : 'Staff'} dicipta.\nID: ${sf.code}\nPIN: ${sf.pin}\n${isA ? 'Admin ni boleh log masuk dan tekan "+ Setup Kedai Baru".' : 'Kedai: ' + shopName(sf.shop)}\nBeritahu dan simpan PIN dengan selamat.`, 'OK');
     }
     if (DEMO) { S.demoUsers = S.staff; save('demoUsers'); } save('staff'); sf = null; go('staff');
   } catch (e) { toast(e.message); }
@@ -863,12 +931,62 @@ async function resetPin() {
 }
 
 /* =====================================================================
+   KEDAI (Super Admin: semua · Admin: kedai milik dia)
+   ===================================================================== */
+function renderKedai() {
+  const L = myShops();
+  $('view').innerHTML = backHead(isSuper() ? 'Semua Kedai' : 'Kedai Saya', 'lagi', 'Tekan kedai untuk guna kedai itu') + `
+  <button class="btn pb" data-act="newShop">+ Setup Kedai Baru</button>
+  <div style="display:flex;flex-direction:column;gap:11px">${L.length ? L.map(k => { const ow = staffAll().find(p => p.id === k.owner_id); const n = staffAll().filter(p => p.role === 'staff' && p.shop_id === k.id).length; const on = k.id === S.shop;
+    return `<div class="up" style="border-radius:20px;padding:12px 14px;display:flex;align-items:center;gap:12px;${on ? 'outline:2px solid var(--acc)' : ''}">
+    <button data-shop="${esc(k.id)}" style="flex:1;display:flex;align-items:center;gap:12px;text-align:left;background:none;color:var(--tx);min-width:0"><div style="width:42px;height:42px;border-radius:14px;background:var(--pbg);color:var(--ptx);display:flex;align-items:center;justify-content:center;flex-shrink:0">${ic('shop')}</div>
+    <div class="f1" style="min-width:0"><div style="font-weight:700" class="ell">${esc(k.name)}</div><div class="mut ell" style="font-size:11px">${isSuper() ? 'Admin: ' + esc(ow ? ow.name : '-') + ' · ' : ''}${n} staff${on ? ' · <b class="acc">sedang guna</b>' : ''}</div></div></button>
+    ${isSuper() || k.owner_id === S.me.id ? `<button class="x" aria-label="Tukar nama" data-shren="${esc(k.id)}">✎</button>` : ''}</div>`; }).join('') : '<div class="empty">Belum ada kedai. Tekan + Setup Kedai Baru.</div>'}</div>
+  <div class="mut" style="font-size:11px;text-align:center">Setiap kedai ada menu, stok, QR, staff dan laporan sendiri.</div>`;
+}
+let kf = null;
+function renderKedaiForm() {
+  if (!kf) kf = { name: '', src: S.shop || (liveShops()[0] || {}).id || 'asal' };
+  const src = [...liveShops().map(k => [k.id, 'Salin menu ' + k.name]), ['asal', 'Menu asal Fateh (harga asal)']];
+  $('view').innerHTML = backHead('Setup Kedai Baru', 'kedai', 'Menu disalin, boleh ubah kemudian') + `
+  <div class="card"><label class="f">Nama kedai / cawangan<input class="in" id="kfName" value="${esc(kf.name)}" placeholder="cth: Fateh Crispy Station Jitra" autocomplete="off"></label>
+    <label class="f">Menu &amp; bahan stok<select class="in" id="kfSrc">${src.map(([v, l]) => `<option value="${esc(v)}" ${v === kf.src ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+    <div class="mut" style="font-size:12px">Yang disalin: semua menu, add-on, harga dan senarai bahan stok. Stok bermula 0. Order, laporan, staff dan QR kedai ini berasingan.</div></div>
+  <div class="list"><div class="li"><span>Pemilik kedai</span><b>${esc(S.me.name)}</b></div><div class="li"><span>Lepas setup</span><span class="mut" style="text-align:right">Muat naik QR di skrin Bayar,<br>tambah staff di Urus Staff</span></div></div>
+  <button class="btn pb" data-act="saveShop">Setup Kedai</button>`;
+}
+function saveShop() {
+  const name = $('kfName').value.trim(); if (!name) return toast('Isi nama kedai');
+  if (liveShops().some(k => k.name.toLowerCase() === name.toLowerCase())) return toast('Nama kedai sudah wujud');
+  const src = $('kfSrc').value, now = nowISO(), id = 'k' + uid();
+  const sh = { id, name, owner_id: S.me.id, sort: S.shops.length + 1, deleted: false, created_at: now, updated_at: now };
+  S.shops.push(sh); save('shops'); queue('shops', sh);
+  const srcItems = src === 'asal' ? SEED_ITEMS : RAW.items.filter(x => shopOf(x) === src && !x.deleted);
+  const srcMenu = src === 'asal' ? SEED_MENU : RAW.menu.filter(x => shopOf(x) === src && !x.deleted);
+  S.shop = id; save('shop'); scope();
+  const map = {};
+  srcItems.forEach((it, i) => { const n = { id: 'i-' + uid() + i, name: it.name, unit: it.unit, low_level: it.low_level, manual: !!it.manual, is_chicken: !!it.is_chicken, sort: it.sort ?? i, deleted: false, shop_id: id, updated_at: now }; map[it.id] = n.id; S.items.push(n); queue('stock_items', n); });
+  srcMenu.forEach((m, i) => { const n = { id: 'm-' + uid() + i, type: m.type, name: m.name, descr: m.descr || '', price: m.price, stock_item: m.stock_item ? (map[m.stock_item] || null) : null, stock_qty: m.stock_item && map[m.stock_item] ? m.stock_qty : 0, sort: m.sort ?? i, deleted: false, shop_id: id, updated_at: now }; S.menu.push(n); queue('menu_items', n); });
+  save('items', 'menu'); logAct('kedai baru', `${name} · ${srcMenu.length} menu disalin`);
+  kf = null; cart = newCart(); toast('Kedai "' + name + '" siap. Sekarang guna kedai ini.'); go('kedai');
+}
+async function renameShop(id) {
+  const k = S.shops.find(x => x.id === id); if (!k) return;
+  const v = await ask('Nama baru kedai:', 'Simpan', { input: true, value: k.name, required: 'Isi nama' }); if (!v || v === k.name) return;
+  const old = k.name; k.name = v; k.updated_at = nowISO(); save('shops'); queue('shops', k); logAct('tukar nama kedai', `${old} → ${v}`); renderKedai();
+}
+function useShop(id) {
+  if (id === S.shop) return go('jual'); S.shop = id; save('shop'); scope(); cart = newCart();
+  logAct('tukar kedai', shopName(id)); toast('Sekarang: ' + shopName(id)); go('jual');
+}
+
+/* =====================================================================
    PENGENDALI KLIK & INPUT (satu tempat)
    ===================================================================== */
 const ACT = {
   addon: openAddon, aoClose: () => { closeMd('mdAddon'); renderJual(); updateCartBar(); }, saveOrder, clearCart, cancelOrder,
   qrPick: () => $('qrFile').click(), saveBuy, kira: kiraForm, saveKira, newItem: newItemForm, saveItem, saveWaste, chart: openChart,
-  copyRep, saveMenu, menuReset: () => { mEdit = null; renderMenu(); }, newStaff: () => openStaffForm(null), saveStaff, resetPin, logout: () => logout(false),
+  copyRep, saveMenu, menuReset: () => { mEdit = null; renderMenu(); }, newStaff: () => openStaffForm(null), newAdmin: () => openStaffForm(null, 'admin'), newShop: () => { kf = null; go('kedaiForm'); }, saveShop, saveStaff, resetPin, logout: () => logout(false),
   syncNow: async () => { await flush(); await pull(true); toast('Sync selesai'); renderDevice(); },
   saveDev: () => { const v = $('devIn').value.trim(); if (!v) return toast('Isi nama peranti'); const was = S.dev; S.dev = v; save('dev'); if (was !== v && S.me) logAct('nama peranti', v); toast('Disimpan'); cur = 'jual'; rerender(); }
 };
@@ -897,6 +1015,10 @@ document.addEventListener('click', e => {
   if (d.mdel) return delMenu(d.mdel);
   if (d.lt) { lgType = d.lt; return renderLog(); }
   if (d.sedit) return openStaffForm(d.sedit);
+  if (d.shop) return useShop(d.shop);
+  if (d.shren) return renameShop(d.shren);
+  if (d.rall) { ringAll = d.rall === '1'; return renderRing(); }
+  if (d.pall) { pantAll = d.pall === '1'; return renderPantau(); }
   if (d.role) { sf.name = $('sfName').value; sf.role = d.role; return renderStaffForm(); }
   if (d.perm) { sf.perms[d.perm] = !sf.perms[d.perm]; b.classList.toggle('on', sf.perms[d.perm]); b.setAttribute('aria-checked', sf.perms[d.perm]); return; }
   if (d.sfa) { sf.active = !sf.active; b.classList.toggle('on', sf.active); return; }
@@ -916,6 +1038,8 @@ document.addEventListener('change', e => {
   if (id === 'qrFile') uploadQR(e.target);
   if (id === 'lgStaff') { lgStaff = e.target.value; renderLog(); }
   if (id === 'lgDays') { lgDays = e.target.value; renderLog(); }
+  if (id === 'kfSrc' && kf) kf.src = e.target.value;
+  if (id === 'kfName' && kf) kf.name = e.target.value;
 });
 document.addEventListener('keydown', e => { if (e.target.id === 'lgCode' && e.key === 'Enter') e.target.blur(); });
 ['mdAddon', 'mdChart', 'mdForm'].forEach(id => $(id).addEventListener('click', e => { if (e.target.id === id) { closeMd(id); if (id === 'mdAddon') { renderJual(); updateCartBar(); } } }));
@@ -928,5 +1052,5 @@ setInterval(() => { flush(); pull(); }, 60000);
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 rerender();
 if (S.me && !DEMO) { flush(); pull(); }
-window.__fateh = { S, go, stats, stockQty }; // untuk ujian
+window.__fateh = { S, RAW, go, stats, stockQty, useShop }; // untuk ujian
 }
