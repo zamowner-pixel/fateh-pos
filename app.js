@@ -25,12 +25,12 @@ const fmtQ = n => (Math.round(n * 100) / 100).toString();
 
 /* ---------- storan tempatan ---------- */
 const LSK = { sess:'f_sess', me:'f_me', dev:'f_dev', menu:'f_menu', items:'f_items', bal:'f_bal', orders:'f_orders', buys:'f_buys',
-  moves:'f_moves', logs:'f_logs', staff:'f_staff', settings:'f_set', outbox:'f_out', last:'f_last', demoUsers:'f_demo', shops:'f_shops', shop:'f_shop' };
+  moves:'f_moves', logs:'f_logs', staff:'f_staff', settings:'f_set', outbox:'f_out', failed:'f_fail', last:'f_last', demoUsers:'f_demo', shops:'f_shops', shop:'f_shop' };
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { toast('Storan phone penuh'); return false; } };
 const S = {};
 for (const [k, v] of Object.entries(LSK)) S[k] = lsGet(v, null);
-const DEF = { menu: [], items: [], bal: {}, orders: [], buys: [], moves: [], logs: [], staff: [], settings: {}, outbox: [], last: {}, shops: [] };
+const DEF = { menu: [], items: [], bal: {}, orders: [], buys: [], moves: [], logs: [], staff: [], settings: {}, outbox: [], failed: [], last: {}, shops: [] };
 for (const k in DEF) if (S[k] == null) S[k] = DEF[k];
 /* ---------- kedai: semua data disimpan penuh (RAW), skrin nampak kedai semasa sahaja ---------- */
 const SCOPED = ['menu', 'items', 'orders', 'buys', 'moves', 'logs'];
@@ -39,6 +39,8 @@ const RAW = {}; SCOPED.forEach(k => RAW[k] = S[k]);
 const shopOf = x => x.shop_id || 'k1'; // data lama sebelum ada kedai = kedai pertama
 if (S.shop === null || S.shop === undefined) S.shop = 'k1';
 S.outbox.forEach(o => { if (SHOPT.includes(o.t) && !o.row.shop_id) o.row.shop_id = 'k1'; });
+// yang pernah ditolak server: cuba semula setiap kali app dibuka (maks 20 kali)
+if (S.failed.length) { S.failed.forEach(o => { o.n = (o.n || 0) + 1; if (o.n <= 20 && !S.outbox.some(x => x.row.id === o.row.id && x.t === o.t)) S.outbox.push(o); }); S.failed = []; lsSet(LSK.failed, []); lsSet(LSK.outbox, S.outbox); }
 function scope() { SCOPED.forEach(k => S[k] = S.shop ? RAW[k].filter(x => shopOf(x) === S.shop) : []); }
 let ALLMODE = false;
 function withAll(fn) { // jalankan kiraan atas semua kedai yang boleh dilihat
@@ -170,7 +172,7 @@ async function flush() {
       const pref = (it.mode === 'insert' ? 'resolution=ignore-duplicates' : 'resolution=merge-duplicates') + ',return=minimal';
       const r = await api('/rest/v1/' + it.t, { method: 'POST', headers: { Prefer: pref }, body: JSON.stringify(it.row) });
       if (r.status >= 500 || r.status === 401) break;
-      if (!r.ok) { const tx = await r.text(); let m = tx; try { m = JSON.parse(tx).message || tx; } catch (e) {} toast('Tak disimpan di server: ' + m.slice(0, 90)); console.warn('outbox drop', it, tx); }
+      if (!r.ok) { const tx = await r.text(); let m = tx; try { m = JSON.parse(tx).message || tx; } catch (e) {} toast('Belum disimpan di server (akan cuba lagi): ' + m.slice(0, 80)); console.warn('outbox gagal', it, tx); if (it.t !== 'activity_log') { S.failed.push(it); lsSet(LSK.failed, S.failed); } }
       S.outbox.shift(); save('outbox'); changed = true;
     }
   } catch (e) { /* tiada internet */ }
@@ -199,14 +201,17 @@ async function pull(full) {
     const bal = await get('stock_balance?select=*'); S.bal = {}; bal.forEach(b => S.bal[b.item_id] = { qty: num(b.qty), cost: num(b.avg_cost) });
     const st = await get('settings?select=*'); S.settings = {}; st.forEach(x => S.settings[x.key] = x.value);
     const since = (k, d) => (!full && S.last[k]) ? S.last[k] : daysAgo(d);
-    const o = await get(`orders?select=*&updated_at=gte.${encodeURIComponent(since('orders', 62))}&order=updated_at.asc&limit=5000`);
-    RAW.orders = mergeRows(RAW.orders, o); if (o.length) S.last.orders = o[o.length - 1].updated_at;
-    if (can('beli') || can('ring_all')) { const b = await get(`purchases?select=*&updated_at=gte.${encodeURIComponent(since('buys', 62))}&order=updated_at.asc&limit=5000`); RAW.buys = mergeRows(RAW.buys, b); if (b.length) S.last.buys = b[b.length - 1].updated_at; }
-    const mv = await get(`stock_moves?select=*&created_at=gte.${encodeURIComponent(since('moves', 62))}&order=created_at.asc&limit=10000`);
-    RAW.moves = mergeRows(RAW.moves, mv, 'created_at'); if (mv.length) S.last.moves = mv[mv.length - 1].created_at;
+    const o = await get(`orders?select=*&srv_at=gt.${encodeURIComponent(since('o2', 62))}&order=srv_at.asc&limit=5000`); // cop masa server: order lambat sync tak terlepas
+    const firstO = !S.last.o2; RAW.orders = mergeRows(RAW.orders, o); if (o.length) S.last.o2 = o[o.length - 1].srv_at;
+    const resend = (t, list, got, mode) => { const ids = new Set(got.map(x => x.id)); const cut = daysAgo(62); let n = 0; list.filter(x => x.staff_id === S.me.id && !ids.has(x.id) && (x.created_at || '') >= cut && !S.outbox.some(q => q.row.id === x.id)).forEach(x => { S.outbox.push({ q: uid(), t, row: x, mode }); n++; }); if (n) { save('outbox'); console.warn('hantar semula', t, n); } return n; };
+    let sent = 0; if (firstO) sent += resend('orders', RAW.orders, o, 'upsert');
+    if (can('beli') || can('ring_all')) { const b = await get(`purchases?select=*&srv_at=gt.${encodeURIComponent(since('b2', 62))}&order=srv_at.asc&limit=5000`); const firstB = !S.last.b2; RAW.buys = mergeRows(RAW.buys, b); if (b.length) S.last.b2 = b[b.length - 1].srv_at; if (firstB) sent += resend('purchases', RAW.buys, b, 'upsert'); }
+    const mv = await get(`stock_moves?select=*&srv_at=gt.${encodeURIComponent(since('m2', 62))}&order=srv_at.asc&limit=10000`);
+    const firstM = !S.last.m2; RAW.moves = mergeRows(RAW.moves, mv, 'created_at'); if (mv.length) S.last.m2 = mv[mv.length - 1].srv_at; if (firstM) sent += resend('stock_moves', RAW.moves, mv, 'insert');
+    if (sent) { toast(sent + ' rekod lama dihantar semula ke server'); flushSoon(); }
     if (isAdmin()) {
-      const lg = await get(`activity_log?select=*&created_at=gte.${encodeURIComponent(since('logs', 31))}&order=created_at.asc&limit=5000`);
-      RAW.logs = mergeRows(RAW.logs, lg, 'created_at'); if (lg.length) S.last.logs = lg[lg.length - 1].created_at;
+      const lg = await get(`activity_log?select=*&srv_at=gt.${encodeURIComponent(since('l2', 31))}&order=srv_at.asc&limit=5000`);
+      RAW.logs = mergeRows(RAW.logs, lg, 'created_at'); if (lg.length) S.last.l2 = lg[lg.length - 1].srv_at;
       S.staff = await get('profiles?select=*&order=staff_code.asc');
     }
     // buang data lama (> 62 hari) supaya phone tak penuh
