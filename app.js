@@ -286,7 +286,7 @@ function renderNav() {
   const items = [['jual', 'Jual', 'jual']];
   if (can('order')) items.push(['order', 'Order', 'order']);
   if (isAdmin()) items.push(['pantau', 'Pantau', 'pantau']);
-  if (hasLagi()) items.push(['lagi', 'Lagi', 'lagi']); else items.push(['peranti', 'Akaun', 'dev']);
+  if (hasLagi()) items.push(['lagi', 'Menu Penuh', 'lagi']); else items.push(['peranti', 'Akaun', 'dev']);
   const groupOf = { bayar: 'jual', menu: 'lagi', beli: 'lagi', stok: 'lagi', waste: 'lagi', ring: 'lagi', staff: 'lagi', staffForm: 'lagi', kedai: 'lagi', kedaiForm: 'lagi', peranti: hasLagi() ? 'lagi' : 'peranti', log: 'pantau' };
   const act = groupOf[cur] || cur;
   $('nav').className = ''; $('nav').innerHTML = items.map(([k, l, i]) => `<button class="nv ${act === k ? 'on' : ''}" data-go="${k}">${ic(i)}${l}</button>`).join('');
@@ -524,7 +524,7 @@ function renderLagi() {
   if (can('wastage')) b.push(['waste', 'Wastage', 'waste']); if (canRing()) b.push(['ring', 'Ringkasan', 'ring']);
   if (can('menu')) b.push(['menu', 'Menu &amp; Harga', 'menu']); if (isAdmin()) { b.push(['kedai', isSuper() ? 'Semua Kedai' : 'Kedai Saya', 'shop']); b.push(['staff', isSuper() ? 'Urus Admin &amp; Staff' : 'Urus Staff', 'staff']); b.push(['log', 'Aktiviti Staff', 'log']); }
   b.push(['peranti', 'Akaun &amp; Peranti', 'dev']);
-  $('view').innerHTML = header('Lagi', esc(S.me.name) + ' · ' + roleName(S.me.role)) + `<div class="lagi">${b.map(([k, l, i]) => `<button data-go="${k}">${ic(i)}${l}</button>`).join('')}</div>`;
+  $('view').innerHTML = header('Menu Penuh', esc(S.me.name) + ' · ' + roleName(S.me.role)) + `<div class="lagi">${b.map(([k, l, i]) => `<button data-go="${k}">${ic(i)}${l}</button>`).join('')}</div>`;
 }
 
 /* =====================================================================
@@ -863,7 +863,7 @@ function renderStaff() {
   <button class="btn pb" data-act="newStaff">+ Tambah Staff</button>
   <div style="display:flex;flex-direction:column;gap:11px">${stf.map(pCard).join('') || '<div class="empty">Belum ada staff di kedai ini.</div>'}</div>
   ${!isSuper() && coA.length ? `<div class="mut" style="font-size:12px">Admin bersama kedai ini: ${coA.map(p => esc(p.name)).join(', ')}</div>` : ''}
-  ${myShops().length > 1 ? '<div class="mut" style="font-size:11px;text-align:center">Tukar kedai di atas (Lagi → Kedai) untuk lihat staff kedai lain.</div>' : ''}` : '<div class="card" style="text-align:center"><div class="mut">Setup kedai dulu sebelum tambah staff.</div><button class="btn pb" data-act="newShop">+ Setup Kedai Baru</button></div>'}
+  ${myShops().length > 1 ? '<div class="mut" style="font-size:11px;text-align:center">Tukar kedai di atas (Menu Penuh → Kedai) untuk lihat staff kedai lain.</div>' : ''}` : '<div class="card" style="text-align:center"><div class="mut">Setup kedai dulu sebelum tambah staff.</div><button class="btn pb" data-act="newShop">+ Setup Kedai Baru</button></div>'}
   ${DEMO ? '<div class="mut" style="text-align:center;font-size:11px">Mod demo: akaun disimpan dalam phone ini sahaja.</div>' : ''}`;
 }
 const PERMS = [
