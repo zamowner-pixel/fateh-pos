@@ -1052,7 +1052,7 @@ addEventListener('online', () => { setSync(); flush(); pull(); });
 addEventListener('offline', setSync);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { flush(); pull(); } });
 setInterval(() => { flush(); pull(); }, 60000);
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:') { const hadSW = !!navigator.serviceWorker.controller, t0 = Date.now(); navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {}); navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSW && !window.__swr && Date.now() - t0 < 20000) { window.__swr = 1; location.reload(); } }); } // versi baru: muat semula sekali sejurus app dibuka
 rerender();
 if (S.me && !DEMO) { flush(); pull(); }
 window.__fateh = { S, RAW, go, stats, stockQty, useShop }; // untuk ujian
