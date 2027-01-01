@@ -292,7 +292,7 @@ function renderNav() {
   $('nav').className = ''; $('nav').innerHTML = items.map(([k, l, i]) => `<button class="nv ${act === k ? 'on' : ''}" data-go="${k}">${ic(i)}${l}</button>`).join('');
 }
 const shopPill = () => (liveShops().length > 1 || myShops().length > 1 || (isAdmin() && !isSuper())) && S.me ? (isAdmin() ? `<button class="pill dn" data-go="kedai" style="padding:6px 12px;font-size:12px;font-weight:700;color:var(--acc);margin:4px 0 2px;align-self:flex-start">${ic('shop', 'i')} ${esc(S.shop ? shopName(S.shop) : 'Belum ada kedai')} ▾</button>` : `<div class="mut" style="font-size:12px;font-weight:700">${esc(shopName(S.shop))}</div>`) : '';
-const header = (title, sub, right = '') => `<div class="row sb" style="align-items:flex-end"><div class="f1" style="display:flex;flex-direction:column"><img src="${document.body.dataset.th === 'light' ? 'logored.png' : 'logo.png'}" class="logo-s" alt="Fateh Crispy Station">${shopPill()}<h1>${title}</h1>${sub ? `<div class="mut">${sub}</div>` : ''}</div>${right}</div>`;
+const header = (title, sub, right = '') => `<div class="row sb" style="align-items:flex-end"><div class="f1" style="display:flex;flex-direction:column;align-items:flex-start;min-width:0"><img src="${document.body.dataset.th === 'light' ? 'logored.png' : 'logo.png'}" class="logo-s" alt="Fateh Crispy Station">${shopPill()}<h1>${title}</h1>${sub ? `<div class="mut">${sub}</div>` : ''}</div>${right}</div>`;
 const backHead = (title, to, sub = '') => `<div class="row"><button class="ib up" aria-label="Kembali" data-go="${to}">${ic('back')}</button><div class="f1"><h1>${title}</h1>${sub ? `<div class="mut">${sub}</div>` : ''}</div></div>`;
 
 /* =====================================================================
